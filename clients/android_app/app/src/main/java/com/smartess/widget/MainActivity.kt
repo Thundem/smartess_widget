@@ -3,11 +3,15 @@ package com.smartess.widget
 import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import java.util.Locale
@@ -16,6 +20,7 @@ import java.util.concurrent.Executors
 class MainActivity : Activity() {
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val uiHandler = Handler(Looper.getMainLooper())
 
     private lateinit var etServerUrl: EditText
     private lateinit var etUsername: EditText
@@ -25,6 +30,9 @@ class MainActivity : Activity() {
     private lateinit var previewBox: LinearLayout
     private lateinit var tvPreviewTitle: TextView
     private lateinit var tvPreviewDetails: TextView
+    private lateinit var pinFeedbackBox: LinearLayout
+    private lateinit var pbPinLoading: ProgressBar
+    private lateinit var tvPinFeedback: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,6 +46,9 @@ class MainActivity : Activity() {
         previewBox = findViewById(R.id.preview_box)
         tvPreviewTitle = findViewById(R.id.tv_preview_title)
         tvPreviewDetails = findViewById(R.id.tv_preview_details)
+        pinFeedbackBox = findViewById(R.id.pin_feedback_box)
+        pbPinLoading = findViewById(R.id.pb_pin_loading)
+        tvPinFeedback = findViewById(R.id.tv_pin_feedback)
 
         val current = StatusRepository.loadSettings(this)
         etServerUrl.setText(current.serverUrl)
@@ -53,9 +64,15 @@ class MainActivity : Activity() {
         }
 
         btnPinWidget.setOnClickListener {
-            persistCurrentInputsIfValid()
-            requestPinToHomeScreen()
+            if (persistCurrentInputsIfValid()) {
+                requestPinToHomeScreenWithFeedback()
+            }
         }
+    }
+
+    override fun onDestroy() {
+        uiHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 
     private fun persistCurrentInputsIfValid(): Boolean {
@@ -100,26 +117,96 @@ class MainActivity : Activity() {
     private fun showPreview(data: InverterStatus) {
         previewBox.visibility = View.VISIBLE
         val gridFormatted = String.format(Locale.US, "%.1f", data.gridV)
-        tvPreviewTitle.text = "● ${data.label} (${gridFormatted} В)"
+        tvPreviewTitle.text = "● ${data.label} (🔌 ${gridFormatted} В)"
         tvPreviewDetails.text = "☀️ ${data.pvW} Вт · ${data.formatFooterLine()}"
     }
 
-    private fun requestPinToHomeScreen() {
+    private fun showPinLoadingState() {
+        btnPinWidget.isEnabled = false
+        btnPinWidget.text = "Додавання віджета..."
+        pinFeedbackBox.setBackgroundResource(R.drawable.pin_status_bg)
+        pinFeedbackBox.visibility = View.VISIBLE
+        pbPinLoading.visibility = View.VISIBLE
+        tvPinFeedback.setTextColor(Color.parseColor("#FFD1FAE5"))
+        tvPinFeedback.text = "Додаємо віджет на головний екран та завантажуємо дані..."
+    }
+
+    private fun showPinCompletedState(confirmedAdded: Boolean, totalActive: Int) {
+        if (isFinishing || isDestroyed) return
+        btnPinWidget.isEnabled = true
+        pbPinLoading.visibility = View.GONE
+
+        if (confirmedAdded) {
+            btnPinWidget.text = "✓ Віджет додано (додати ще)"
+            pinFeedbackBox.setBackgroundResource(R.drawable.pin_status_bg)
+            tvPinFeedback.setTextColor(Color.parseColor("#FF6EE7B7"))
+            tvPinFeedback.text =
+                "✅ Віджет успішно додано на головний екран! Активних віджетів: $totalActive. Можна виходити на робочий стіл."
+            Toast.makeText(this, "✅ Віджет додано на головний екран!", Toast.LENGTH_SHORT).show()
+        } else {
+            btnPinWidget.text = "＋ Додати віджет на головний екран"
+            pinFeedbackBox.setBackgroundResource(R.drawable.card_input_bg)
+            tvPinFeedback.setTextColor(Color.parseColor("#FFFDE68A"))
+            tvPinFeedback.text =
+                "ℹ️ Запит надіслано. Якщо віджет не з'явився на екрані — увімкніть дозвіл «Ярлики робочого столу» у налаштуваннях додатка або додайте його через меню Віджетів."
+        }
+    }
+
+    private fun requestPinToHomeScreenWithFeedback() {
         val manager = AppWidgetManager.getInstance(this)
         val provider = ComponentName(this, SmartEssWidgetProvider::class.java)
 
-        if (manager.isRequestPinAppWidgetSupported) {
-            val pinned = manager.requestPinAppWidget(provider, null, null)
-            if (pinned) {
-                SmartEssWidgetProvider.triggerImmediateUpdate(this, forceRefresh = false)
-                return
-            }
+        if (!manager.isRequestPinAppWidgetSupported) {
+            pinFeedbackBox.setBackgroundResource(R.drawable.card_input_bg)
+            pinFeedbackBox.visibility = View.VISIBLE
+            pbPinLoading.visibility = View.GONE
+            tvPinFeedback.setTextColor(Color.parseColor("#FFFDE68A"))
+            tvPinFeedback.text =
+                "Ваш лаунчер не підтримує автододавання: затисніть робочий стіл → Віджети → перетягніть «SmartESS Віджет»."
+            return
         }
 
-        Toast.makeText(
-            this,
-            "Затисніть палець на робочому столі → Віджети → перетягніть «SmartESS Віджет»",
-            Toast.LENGTH_LONG
-        ).show()
+        val initialWidgetCount = SmartEssWidgetProvider.getActiveWidgetIds(this).size
+        val requestStartedAt = System.currentTimeMillis()
+        showPinLoadingState()
+
+        val callbackPi = SmartEssWidgetProvider.buildPinSuccessCallback(this)
+        val accepted = manager.requestPinAppWidget(provider, null, callbackPi)
+        if (!accepted) {
+            showPinCompletedState(confirmedAdded = false, totalActive = initialWidgetCount)
+            return
+        }
+
+        // Паралельно підвантажуємо свіжі дані для миттєвого заповнення нового віджета
+        val appCtx = applicationContext
+        ioExecutor.execute {
+            val fresh = StatusRepository.fetchStatus(appCtx, forceRefresh = false)
+            SmartEssWidgetProvider.renderStatusToWidgets(appCtx, fresh)
+        }
+
+        // Відстежуємо підтвердження від лаунчера (callback або збільшення кількості активних віджетів у MIUI/HyperOS)
+        var attempt = 0
+        val maxAttempts = 10 // 10 * 350 мс = 3.5 сек
+        val checker = object : Runnable {
+            override fun run() {
+                if (isFinishing || isDestroyed) return
+                attempt++
+                val currentCount = SmartEssWidgetProvider.getActiveWidgetIds(appCtx).size
+                val callbackFired = SmartEssWidgetProvider.lastPinCallbackAtMs >= requestStartedAt
+
+                if (callbackFired || currentCount > initialWidgetCount) {
+                    SmartEssWidgetProvider.triggerImmediateUpdate(appCtx, forceRefresh = false)
+                    showPinCompletedState(
+                        confirmedAdded = true,
+                        totalActive = maxOf(currentCount, initialWidgetCount + 1)
+                    )
+                } else if (attempt < maxAttempts) {
+                    uiHandler.postDelayed(this, 350L)
+                } else {
+                    showPinCompletedState(confirmedAdded = false, totalActive = currentCount)
+                }
+            }
+        }
+        uiHandler.postDelayed(checker, 400L)
     }
 }

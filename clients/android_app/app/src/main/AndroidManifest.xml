@@ -30,6 +30,7 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.smartess.widget.ACTION_REFRESH" />
+                <action android:name="com.smartess.widget.ACTION_PIN_SUCCESS" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
             <meta-data

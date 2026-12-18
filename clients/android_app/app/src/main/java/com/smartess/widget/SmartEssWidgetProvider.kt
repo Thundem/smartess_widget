@@ -30,6 +30,11 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                 refreshAllWidgetsAsync(context, forceRefresh = true, pendingResult = goAsync())
                 return
             }
+            ACTION_PIN_SUCCESS -> {
+                notifyPinConfirmed(context)
+                refreshAllWidgetsAsync(context, forceRefresh = false, pendingResult = goAsync())
+                return
+            }
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 refreshAllWidgetsAsync(context, forceRefresh = false, pendingResult = goAsync())
                 return
@@ -40,6 +45,11 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
 
     companion object {
         const val ACTION_REFRESH = "com.smartess.widget.ACTION_REFRESH"
+        const val ACTION_PIN_SUCCESS = "com.smartess.widget.ACTION_PIN_SUCCESS"
+
+        @Volatile
+        var lastPinCallbackAtMs: Long = 0L
+
         private val executor = Executors.newSingleThreadExecutor()
 
         fun getActiveWidgetIds(context: Context): IntArray {
@@ -48,13 +58,17 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             return manager.getAppWidgetIds(component)
         }
 
+        private fun notifyPinConfirmed(context: Context) {
+            lastPinCallbackAtMs = System.currentTimeMillis()
+        }
+
         private fun buildSettingsPendingIntent(context: Context): PendingIntent {
             val intent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
             return PendingIntent.getActivity(
                 context,
-                1001,
+                2001,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -66,7 +80,19 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             }
             return PendingIntent.getBroadcast(
                 context,
-                1002,
+                2002,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        fun buildPinSuccessCallback(context: Context): PendingIntent {
+            val intent = Intent(context, SmartEssWidgetProvider::class.java).apply {
+                action = ACTION_PIN_SUCCESS
+            }
+            return PendingIntent.getBroadcast(
+                context,
+                2003,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -93,35 +119,35 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             val gridText = "🔌 ${String.format(Locale.US, "%.1f", data.gridV)} В"
 
             for (widgetId in ids) {
-                val views = RemoteViews(context.packageName, R.layout.widget_smartess)
-                views.setInt(R.id.iv_dot_glow, "setColorFilter", dotColor)
-                views.setInt(R.id.iv_dot_core, "setColorFilter", dotColor)
-                views.setTextViewText(R.id.tv_status_label, data.label)
+                val views = RemoteViews(context.packageName, R.layout.widget_smartess_v2)
+                views.setInt(R.id.v2_dot_glow, "setColorFilter", dotColor)
+                views.setInt(R.id.v2_dot_core, "setColorFilter", dotColor)
+                views.setTextViewText(R.id.v2_status_label, data.label)
                 views.setViewVisibility(
-                    R.id.tv_stale_badge,
+                    R.id.v2_stale_badge,
                     if (data.isStale) View.VISIBLE else View.GONE
                 )
 
                 if (isUnconfigured) {
-                    views.setTextViewText(R.id.tv_updated_time, "")
-                    views.setTextViewText(R.id.tv_tile_load, "⚡ — Вт")
-                    views.setTextViewText(R.id.tv_tile_battery, "🔋 —")
-                    views.setTextViewText(R.id.tv_tile_grid, "🔌 — В")
-                    views.setTextViewText(R.id.tv_tile_pv, "☀️ — Вт")
-                    views.setOnClickPendingIntent(R.id.widget_root, settingsPi)
+                    views.setTextViewText(R.id.v2_updated_time, "")
+                    views.setTextViewText(R.id.v2_tile_load, "⚡ — Вт")
+                    views.setTextViewText(R.id.v2_tile_battery, "🔋 —")
+                    views.setTextViewText(R.id.v2_tile_grid, "🔌 — В")
+                    views.setTextViewText(R.id.v2_tile_pv, "☀️ — Вт")
+                    views.setOnClickPendingIntent(R.id.v2_widget_root, settingsPi)
                 } else {
                     views.setTextViewText(
-                        R.id.tv_updated_time,
+                        R.id.v2_updated_time,
                         if (data.updatedTimeShort != "--:--") data.updatedTimeShort else ""
                     )
-                    views.setTextViewText(R.id.tv_tile_load, "⚡ ${data.loadW} Вт")
-                    views.setTextViewText(R.id.tv_tile_battery, data.formatBatteryText())
-                    views.setTextViewText(R.id.tv_tile_grid, gridText)
-                    views.setTextViewText(R.id.tv_tile_pv, "☀️ ${data.pvW} Вт")
-                    views.setOnClickPendingIntent(R.id.widget_root, refreshPi)
+                    views.setTextViewText(R.id.v2_tile_load, "⚡ ${data.loadW} Вт")
+                    views.setTextViewText(R.id.v2_tile_battery, data.formatBatteryText())
+                    views.setTextViewText(R.id.v2_tile_grid, gridText)
+                    views.setTextViewText(R.id.v2_tile_pv, "☀️ ${data.pvW} Вт")
+                    views.setOnClickPendingIntent(R.id.v2_widget_root, refreshPi)
                 }
 
-                views.setOnClickPendingIntent(R.id.btn_settings, settingsPi)
+                views.setOnClickPendingIntent(R.id.v2_btn_settings, settingsPi)
                 manager.updateAppWidget(widgetId, views)
             }
         }
@@ -135,8 +161,8 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             val manager = AppWidgetManager.getInstance(context)
 
             for (widgetId in ids) {
-                val views = RemoteViews(context.packageName, R.layout.widget_smartess)
-                views.setTextViewText(R.id.tv_status_label, "Оновлення...")
+                val views = RemoteViews(context.packageName, R.layout.widget_smartess_v2)
+                views.setTextViewText(R.id.v2_status_label, "Оновлення...")
                 manager.partiallyUpdateAppWidget(widgetId, views)
             }
         }
