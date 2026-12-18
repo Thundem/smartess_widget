@@ -410,7 +410,7 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
-        allow_methods=["GET"],
+        allow_methods=["GET", "HEAD"],
         allow_headers=["*"],
     )
 
@@ -481,18 +481,17 @@ def create_app(
         entry = cache_service.get_or_create_entry(creds)
         return await entry.client.fetch_debug_snapshot()
 
-    @app.get("/health", response_model=HealthResponse, tags=["System"])
+    @app.api_route("/health", methods=["GET", "HEAD"], response_model=HealthResponse, tags=["System"])
     async def health_check() -> HealthResponse:
-        primary = cache_service.primary_entry
         return HealthResponse(
             status="ok",
             active_accounts_cached=cache_service.active_accounts_count,
-            cache_warm=primary.cache_warm if primary else False,
+            cache_warm=primary.cache_warm if (primary := cache_service.primary_entry) else False,
             cache_age_seconds=primary.cache_age_seconds if primary else None,
             last_error=primary.last_error if primary else None,
         )
 
-    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)
     async def web_panel() -> str:
         return WEB_PANEL_HTML
 
