@@ -4,11 +4,18 @@
 
 Спроєктовано з урахуванням особливостей гібридних інверторів **Daxtromn / Anenji AGH-8.2KW-PLUS** (Dual MPPT, Wi-Fi даталогер Eybond) та акумуляторів **Growatt HOPE 16.0L-A1** (LiFePO4 48 В / 51.2 В), включно з автоматичним резервним переходом на вольтаж батареї (`bat_v`), коли зв'язок із BMS (`bat_soc`) неактивний.
 
+### Мультиакаунтний режим (введення логіна й пароля прямо у віджеті)
+Сервер можна розгорнути на **Render** **без жодних паролів у змінних середовища** — кожен смартфон передає власний логін та пароль SmartESS:
+- **iOS (Scriptable):** через вбудоване спливаюче вікно налаштування (дані зберігаються в захищеному **iOS Keychain** і передаються в HTTP-заголовках `X-Dess-Username` / `X-Dess-Password`) або через параметр віджета.
+- **Android (KWGT):** через змінні `user` та `pass` у вкладці **Globals** самого віджета (`?user=...&pass=...`, паролі автоматично маскуються в логах сервера).
+- **Веб-панель (`/`):** кнопка **«Акаунт»** дозволяє ввести логін і пароль прямо у браузері (зберігаються локально у `localStorage`).
+- За бажанням `DESS_USERNAME` і `DESS_PASSWORD` також можна задати в `.env` на сервері як акаунт за замовчуванням.
+
 ---
 
 ## Архітектура та стани живлення
 
-Бекенд на **Python 3.11 + FastAPI** опитує Dessmonitor Cloud API з in-memory кешуванням (`API_CACHE_TTL_SECONDS`) і віддає уніфікований плоский JSON через `GET /api/status`:
+Бекенд на **Python 3.11 + FastAPI** опитує Dessmonitor Cloud API з ізольованим in-memory кешуванням для кожного акаунта (`API_CACHE_TTL_SECONDS`) і віддає уніфікований плоский JSON через `GET /api/status`:
 
 | Статус (`status`) | Колір (`color`) | Умова визначення | Відображення (`label`) |
 | :--- | :--- | :--- | :--- |
@@ -25,98 +32,53 @@
 ```text
 smartess-widget/
 ├── backend/
-│   ├── main.py             # FastAPI додаток, in-memory кеш, веб-панель та роути
+│   ├── main.py             # FastAPI додаток, мультиакаунтний кеш, веб-панель та роути
 │   ├── dessmonitor.py      # Асинхронний клієнт API SmartESS / Dessmonitor (SHA-1 auth + телеметрія)
 │   ├── status_logic.py     # Логіка визначення станів GRID / BATTERY / OFFLINE та нормалізація BMS
 │   ├── requirements.txt    # Залежності Python
 │   ├── .env.example        # Шаблон змінних середовища
-│   └── Dockerfile          # Мультистейдж Docker-образ на базі python:3.11-slim
+│   └── Dockerfile          # Мультистейдж Docker-образ на базі python:3.11-slim (підтримує $PORT)
 ├── clients/
-│   ├── ios_scriptable.js   # Готовий скрипт віджета для iPhone (Scriptable)
-│   └── android_kwgt.md     # Покрокові формули та налаштування для Android (KWGT)
+│   ├── ios_scriptable.js   # Готовий скрипт віджета для iPhone (вікно входу + iOS Keychain)
+│   └── android_kwgt.md     # Покрокові формули та змінні Globals (user/pass) для Android (KWGT)
 └── README.md
 ```
 
 ---
 
-## Швидкий старт (Локальний запуск)
+## Деплой на Render.com (без паролів на сервері)
 
-1. Перейдіть у директорію бекенду та створіть файл `.env`:
-   ```bash
-   cd backend
-   cp .env.example .env
-   ```
-2. Відредагуйте `.env`, вказавши ваш логін і пароль від SmartESS / Dessmonitor:
-   ```dotenv
-   DESS_USERNAME=your_smartess_login
-   DESS_PASSWORD=your_smartess_password
-   DESS_BASE_URL=https://api.dessmonitor.com/public/
-   STALE_TIMEOUT_MINUTES=15
-   GRID_VOLTAGE_THRESHOLD=180
-   API_CACHE_TTL_SECONDS=60
-   TZ=Europe/Kyiv
-   ```
-   *(Ідентифікатори інвертора `pn`, `sn`, `devcode` визначаються автоматично через `webQueryDeviceEs`. За потреби їх можна зафіксувати явно через `DESS_PN`, `DESS_SN`, `DESS_DEVCODE`).*
-
-3. Встановіть залежності та запустіть сервер:
-   ```bash
-   pip install -r requirements.txt
-   uvicorn main:app --host 0.0.0.0 --port 8000
-   ```
-4. Перевірте роботу ендпоінтів:
-   - Статус JSON для віджетів: `http://localhost:8000/api/status`
-   - Healthcheck контейнера: `http://localhost:8000/health`
-   - Міні веб-панель у браузері: `http://localhost:8000/`
+1. Створіть **New → Web Service** на [Render](https://dashboard.render.com/) і підключіть ваш GitHub-репозиторій.
+2. Вкажіть:
+   - **Root Directory:** `backend`
+   - **Runtime:** `Python 3` (Build: `pip install -r requirements.txt`, Start: `uvicorn main:app --host 0.0.0.0 --port $PORT`) **або** `Docker`.
+3. Змінні середовища (`DESS_USERNAME`, `DESS_PASSWORD`) на Render **додавати не обов'язково** — ви введете їх прямо у віджеті на смартфоні! За потреби можна задати лише `TZ=Europe/Kyiv`.
 
 ---
 
-## Деплой у Docker
-
-Збірка та запуск оптимізованого мультистейдж контейнера (`python:3.11-slim`, непривілейований користувач `appuser`, вбудований `HEALTHCHECK`):
+## Швидкий старт (Локальний запуск)
 
 ```bash
 cd backend
-docker build -t smartess-widget-api .
-
-docker run -d \
-  --name smartess-widget \
-  --restart unless-stopped \
-  -p 8000:8000 \
-  --env-file .env \
-  smartess-widget-api
+cp .env.example .env
+pip install -r requirements.txt
+uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
-Для доступу зі смартфонів поза домашньою мережею рекомендується опублікувати порт `8000` через зворотний проксі з HTTPS (Caddy, Nginx, Cloudflare Tunnel або Tailscale Funnel).
-
----
-
-## Приклад відповіді `GET /api/status`
-
-```json
-{
-  "status": "BATTERY",
-  "label": "Від АКБ",
-  "color": "#F59E0B",
-  "grid_v": 0.0,
-  "pv_w": 420,
-  "load_w": 180,
-  "bat_v": 53.2,
-  "bat_soc": null,
-  "is_stale": false,
-  "updated_at": "2026-12-18T19:05:00+02:00",
-  "updated_time_short": "19:05"
-}
-```
+Ендпоінти:
+- Статус JSON для віджетів: `http://localhost:8000/api/status`
+- Healthcheck контейнера: `http://localhost:8000/health`
+- Веб-панель із налаштуванням акаунта: `http://localhost:8000/`
 
 ---
 
 ## Підключення мобільних віджетів
 
 ### iOS (Scriptable)
-1. Встановіть додаток **Scriptable** з App Store.
-2. Створіть новий скрипт із назвою `smartess_widget` та скопіюйте в нього код із [`clients/ios_scriptable.js`](clients/ios_scriptable.js).
-3. Вкажіть адресу вашого сервера у константі `DEFAULT_BACKEND_URL` на початку скрипта **або** передайте URL напряму в полі **Parameter** під час додавання віджета Scriptable на робочий стіл iOS.
-4. Додайте віджет Scriptable (розмір **Small** або **Medium**) на домашній екран і виберіть скрипт `smartess_widget`.
+1. Встановіть **Scriptable** з App Store, створіть скрипт `smartess_widget` і вставте код із [`clients/ios_scriptable.js`](clients/ios_scriptable.js).
+2. Натисніть ▶️ (**Play**) у додатку Scriptable — відкриється вікно, куди ви вводите URL вашого сервера на Render, логін та пароль SmartESS (вони безпечно зберігаються в **iOS Keychain**).
+3. Додайте віджет Scriptable на робочий стіл iPhone та оберіть скрипт `smartess_widget`.
+   *(Також можна мати кілька різних віджетів для різних інверторів, передавши у полі **Parameter** рядок `логін:пароль` або `https://server.onrender.com|логін|пароль`).*
 
 ### Android (KWGT)
-Дотримуйтесь покрокової інструкції та готових формул у файлі [`clients/android_kwgt.md`](clients/android_kwgt.md).
+У вкладці **Globals** створіть змінні `server`, `user`, `pass` та `url` і вставте формули згідно з [`clients/android_kwgt.md`](clients/android_kwgt.md).

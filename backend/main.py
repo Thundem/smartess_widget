@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import logging
 import os
+import re
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
@@ -11,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Header, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
@@ -21,10 +25,30 @@ from status_logic import PowerStatus, STATUS_META, TelemetrySlice, evaluate_stat
 
 load_dotenv()
 
+_SENSITIVE_QUERY_RE = re.compile(r"((?:^|[?&])(?:pass|password)=)([^&\s]+)", re.IGNORECASE)
+
+
+class RedactQueryPasswordFilter(logging.Filter):
+    """Masks `pass=` / `password=` query parameters in Uvicorn access logs."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.args and isinstance(record.args, tuple):
+            record.args = tuple(
+                _SENSITIVE_QUERY_RE.sub(r"\1***", arg) if isinstance(arg, str) else arg
+                for arg in record.args
+            )
+        if isinstance(record.msg, str):
+            record.msg = _SENSITIVE_QUERY_RE.sub(r"\1***", record.msg)
+        return True
+
+
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
+for _logger_name in ("uvicorn.access", "smartess.api", "httpx"):
+    logging.getLogger(_logger_name).addFilter(RedactQueryPasswordFilter())
+
 logger = logging.getLogger("smartess.api")
 
 
@@ -65,6 +89,33 @@ class Settings:
         )
 
 
+@dataclass(frozen=True)
+class ResolvedCredentials:
+    username: str
+    password: str
+    use_server_defaults: bool
+    sn_override: Optional[str] = None
+
+    @property
+    def cache_key(self) -> str:
+        raw = f"{self.username.strip().lower()}:{self.password}:{self.sn_override or ''}"
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def parse_basic_auth(auth_header: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    if not auth_header or not auth_header.lower().startswith("basic "):
+        return None, None
+    encoded = auth_header[6:].strip()
+    try:
+        decoded = base64.b64decode(encoded).decode("utf-8")
+        if ":" in decoded:
+            u, p = decoded.split(":", 1)
+            return u.strip(), p
+    except Exception:
+        return None, None
+    return None, None
+
+
 class StatusResponse(BaseModel):
     status: PowerStatus = Field(description="Код стану: GRID | BATTERY | OFFLINE")
     label: str = Field(description="Людиночитаний статус живлення")
@@ -84,16 +135,14 @@ class StatusResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     status: str
+    active_accounts_cached: int
     cache_warm: bool
     cache_age_seconds: Optional[int]
     last_error: Optional[str]
 
 
-class StatusCacheService:
-    """
-    In-memory cache coordinator protecting Dessmonitor API from concurrent requests
-    and serving stale cache gracefully during upstream outages.
-    """
+class AccountCacheEntry:
+    """Per-account Dessmonitor client + in-memory telemetry cache."""
 
     MIN_FORCE_REFRESH_COOLDOWN = 10.0
 
@@ -142,7 +191,6 @@ class StatusCacheService:
             ).to_dict()
 
         async with self._lock:
-            # Double-check after acquiring lock so parallel requests share single upstream fetch
             if self._is_cache_fresh(force_refresh=force_refresh):
                 assert self._cached_slice is not None
                 return evaluate_status(
@@ -177,11 +225,14 @@ class StatusCacheService:
                     ).to_dict()
 
                 now_dt = datetime.now(tz=self._tz)
-                meta = STATUS_META[PowerStatus.OFFLINE]
+                err_text = str(exc).lower()
+                is_auth_err = "authsource failed" in err_text or "password" in err_text
+                label = "Помилка входу" if is_auth_err else STATUS_META[PowerStatus.OFFLINE]["label"]
+
                 return {
                     "status": PowerStatus.OFFLINE.value,
-                    "label": meta["label"],
-                    "color": meta["color"],
+                    "label": label,
+                    "color": STATUS_META[PowerStatus.OFFLINE]["color"],
                     "grid_v": 0.0,
                     "pv_w": 0,
                     "load_w": 0,
@@ -193,30 +244,166 @@ class StatusCacheService:
                 }
 
 
+class MultiAccountStatusService:
+    """
+    Manages isolated in-memory caches and Dessmonitor sessions per account,
+    supporting both client-supplied credentials (from mobile widgets) and `.env` defaults.
+    """
+
+    MAX_CACHED_ACCOUNTS = 64
+
+    def __init__(
+        self,
+        settings: Settings,
+        default_client: Optional[DessmonitorClient] = None,
+    ) -> None:
+        self.settings = settings
+        self._default_client_override = default_client
+        self._entries: OrderedDict[str, AccountCacheEntry] = OrderedDict()
+        try:
+            self._tz = ZoneInfo(settings.tz_name)
+        except Exception:
+            self._tz = ZoneInfo("UTC")
+
+    @property
+    def active_accounts_count(self) -> int:
+        return len(self._entries)
+
+    @property
+    def primary_entry(self) -> Optional[AccountCacheEntry]:
+        if not self._entries:
+            return None
+        return next(reversed(self._entries.values()))
+
+    def _build_missing_credentials_response(self) -> dict[str, object]:
+        now_dt = datetime.now(tz=self._tz)
+        return {
+            "status": PowerStatus.OFFLINE.value,
+            "label": "Вкажіть логін",
+            "color": STATUS_META[PowerStatus.OFFLINE]["color"],
+            "grid_v": 0.0,
+            "pv_w": 0,
+            "load_w": 0,
+            "bat_v": 0.0,
+            "bat_soc": None,
+            "is_stale": True,
+            "updated_at": now_dt.isoformat(timespec="seconds"),
+            "updated_time_short": now_dt.strftime("%H:%M"),
+        }
+
+    def get_or_create_entry(self, creds: ResolvedCredentials) -> AccountCacheEntry:
+        key = "default" if (creds.use_server_defaults and self._default_client_override) else creds.cache_key
+        if key in self._entries:
+            self._entries.move_to_end(key)
+            return self._entries[key]
+
+        if creds.use_server_defaults and self._default_client_override is not None:
+            client = self._default_client_override
+        elif creds.use_server_defaults:
+            client = DessmonitorClient(
+                base_url=self.settings.dess_base_url,
+                username=creds.username,
+                password=creds.password,
+                company_key=self.settings.dess_company_key,
+                token=self.settings.dess_token,
+                secret=self.settings.dess_secret,
+                pn=self.settings.dess_pn,
+                sn=creds.sn_override or self.settings.dess_sn,
+                devcode=self.settings.dess_devcode,
+                devaddr=self.settings.dess_devaddr,
+                tz_name=self.settings.tz_name,
+            )
+        else:
+            client = DessmonitorClient(
+                base_url=self.settings.dess_base_url,
+                username=creds.username,
+                password=creds.password,
+                company_key=self.settings.dess_company_key,
+                sn=creds.sn_override,
+                tz_name=self.settings.tz_name,
+            )
+
+        entry = AccountCacheEntry(settings=self.settings, client=client)
+        self._entries[key] = entry
+        while len(self._entries) > self.MAX_CACHED_ACCOUNTS:
+            self._entries.popitem(last=False)
+        return entry
+
+    async def get_status(
+        self,
+        creds: Optional[ResolvedCredentials],
+        *,
+        force_refresh: bool = False,
+    ) -> dict[str, object]:
+        if creds is None:
+            return self._build_missing_credentials_response()
+        entry = self.get_or_create_entry(creds)
+        return await entry.get_status(force_refresh=force_refresh)
+
+
+def resolve_request_credentials(
+    settings: Settings,
+    *,
+    header_user: Optional[str],
+    header_pass: Optional[str],
+    auth_header: Optional[str],
+    query_user: Optional[str],
+    query_pass: Optional[str],
+    sn_override: Optional[str],
+) -> Optional[ResolvedCredentials]:
+    # 1. Explicit headers (iOS Scriptable / Web Panel)
+    if header_user and header_pass:
+        return ResolvedCredentials(
+            username=header_user.strip(),
+            password=header_pass,
+            use_server_defaults=False,
+            sn_override=sn_override,
+        )
+
+    # 2. HTTP Basic Auth
+    basic_user, basic_pass = parse_basic_auth(auth_header)
+    if basic_user and basic_pass:
+        return ResolvedCredentials(
+            username=basic_user,
+            password=basic_pass,
+            use_server_defaults=False,
+            sn_override=sn_override,
+        )
+
+    # 3. Query parameters (Android KWGT)
+    if query_user and query_pass:
+        return ResolvedCredentials(
+            username=query_user.strip(),
+            password=query_pass,
+            use_server_defaults=False,
+            sn_override=sn_override,
+        )
+
+    # 4. Fallback to server .env configuration
+    has_env_login = bool(settings.dess_username.strip() and settings.dess_password)
+    has_env_token = bool(settings.dess_token and settings.dess_secret)
+    if has_env_login or has_env_token:
+        return ResolvedCredentials(
+            username=settings.dess_username,
+            password=settings.dess_password,
+            use_server_defaults=True,
+            sn_override=sn_override,
+        )
+
+    return None
+
+
 def create_app(
     settings: Optional[Settings] = None,
     dess_client: Optional[DessmonitorClient] = None,
 ) -> FastAPI:
     cfg = settings or Settings.from_env()
-    client = dess_client or DessmonitorClient(
-        base_url=cfg.dess_base_url,
-        username=cfg.dess_username,
-        password=cfg.dess_password,
-        company_key=cfg.dess_company_key,
-        token=cfg.dess_token,
-        secret=cfg.dess_secret,
-        pn=cfg.dess_pn,
-        sn=cfg.dess_sn,
-        devcode=cfg.dess_devcode,
-        devaddr=cfg.dess_devaddr,
-        tz_name=cfg.tz_name,
-    )
-    cache_service = StatusCacheService(settings=cfg, client=client)
+    cache_service = MultiAccountStatusService(settings=cfg, default_client=dess_client)
 
     app = FastAPI(
         title="SmartESS / Dessmonitor Inverter Status API",
         description="Уніфікований сервіс моніторингу інвертора для мобільних віджетів iOS та Android.",
-        version="1.0.0",
+        version="1.1.0",
     )
     app.state.cache_service = cache_service
 
@@ -233,16 +420,51 @@ def create_app(
             default=False,
             description="Примусово оновити кеш (із захисним cooldown 10 с)",
         ),
+        user: Optional[str] = Query(
+            default=None,
+            description="Логін SmartESS / Dessmonitor (для клієнтів типу KWGT)",
+        ),
+        username: Optional[str] = Query(
+            default=None,
+            include_in_schema=False,
+        ),
+        password: Optional[str] = Query(
+            default=None,
+            include_in_schema=False,
+        ),
+        pass_param: Optional[str] = Query(
+            default=None,
+            alias="pass",
+            description="Пароль SmartESS / Dessmonitor (для клієнтів типу KWGT)",
+        ),
+        sn: Optional[str] = Query(
+            default=None,
+            description="Опціональний серійний номер інвертора (якщо на акаунті їх декілька)",
+        ),
+        x_dess_username: Optional[str] = Header(default=None),
+        x_dess_password: Optional[str] = Header(default=None),
+        authorization: Optional[str] = Header(default=None),
     ) -> dict[str, object]:
-        return await cache_service.get_status(force_refresh=refresh)
+        creds = resolve_request_credentials(
+            cfg,
+            header_user=x_dess_username,
+            header_pass=x_dess_password,
+            auth_header=authorization,
+            query_user=user or username,
+            query_pass=pass_param or password,
+            sn_override=sn.strip() if sn else None,
+        )
+        return await cache_service.get_status(creds, force_refresh=refresh)
 
     @app.get("/health", response_model=HealthResponse, tags=["System"])
     async def health_check() -> HealthResponse:
+        primary = cache_service.primary_entry
         return HealthResponse(
             status="ok",
-            cache_warm=cache_service.cache_warm,
-            cache_age_seconds=cache_service.cache_age_seconds,
-            last_error=cache_service.last_error,
+            active_accounts_cached=cache_service.active_accounts_count,
+            cache_warm=primary.cache_warm if primary else False,
+            cache_age_seconds=primary.cache_age_seconds if primary else None,
+            last_error=primary.last_error if primary else None,
         )
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
@@ -273,7 +495,7 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
     }
     .card {
       width: 100%;
-      max-width: 360px;
+      max-width: 370px;
       background: #111827;
       border: 1px solid #1F2937;
       border-radius: 24px;
@@ -327,6 +549,28 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
     }
     .metric-label { font-size: 0.75rem; color: #9CA3AF; margin-bottom: 4px; }
     .metric-val { font-size: 1.05rem; font-weight: 600; }
+    .auth-box {
+      display: none;
+      background: #1F2937;
+      border-radius: 14px;
+      padding: 14px;
+      margin-bottom: 16px;
+    }
+    .auth-box input {
+      width: 100%;
+      background: #111827;
+      border: 1px solid #374151;
+      border-radius: 10px;
+      padding: 9px 12px;
+      color: #F9FAFB;
+      font-size: 0.88rem;
+      margin-bottom: 10px;
+    }
+    .auth-actions {
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+    }
     .footer {
       display: flex;
       align-items: center;
@@ -335,17 +579,20 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
       color: #9CA3AF;
       padding-top: 12px;
       border-top: 1px solid #1F2937;
+      gap: 8px;
     }
+    .btn-group { display: flex; gap: 6px; }
     button {
       background: #2563EB;
       color: #FFF;
       border: none;
       border-radius: 10px;
-      padding: 7px 14px;
+      padding: 7px 12px;
       font-size: 0.82rem;
       font-weight: 600;
       cursor: pointer;
     }
+    button.secondary { background: #374151; }
     button:active { opacity: 0.85; }
   </style>
 </head>
@@ -377,15 +624,63 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
         <div id="batv" class="metric-val">— В</div>
       </div>
     </div>
+
+    <div id="authBox" class="auth-box">
+      <input id="inpUser" type="text" placeholder="Логін SmartESS (DESS_USERNAME)" autocomplete="username" />
+      <input id="inpPass" type="password" placeholder="Пароль SmartESS (DESS_PASSWORD)" autocomplete="current-password" />
+      <div class="auth-actions">
+        <button class="secondary" onclick="clearCreds()">Очистити</button>
+        <button onclick="saveCreds()">Зберегти</button>
+      </div>
+    </div>
+
     <div class="footer">
       <span id="updated">Оновлено: —</span>
-      <button onclick="loadStatus(true)">Оновити</button>
+      <div class="btn-group">
+        <button class="secondary" onclick="toggleAuth()">Акаунт</button>
+        <button onclick="loadStatus(true)">Оновити</button>
+      </div>
     </div>
   </div>
   <script>
+    const LS_USER = 'smartess_user';
+    const LS_PASS = 'smartess_pass';
+
+    function toggleAuth(forceShow) {
+      const box = document.getElementById('authBox');
+      const show = forceShow !== undefined ? forceShow : (box.style.display !== 'block');
+      box.style.display = show ? 'block' : 'none';
+      if (show) {
+        document.getElementById('inpUser').value = localStorage.getItem(LS_USER) || '';
+        document.getElementById('inpPass').value = localStorage.getItem(LS_PASS) || '';
+      }
+    }
+
+    function saveCreds() {
+      localStorage.setItem(LS_USER, document.getElementById('inpUser').value.trim());
+      localStorage.setItem(LS_PASS, document.getElementById('inpPass').value);
+      toggleAuth(false);
+      loadStatus(true);
+    }
+
+    function clearCreds() {
+      localStorage.removeItem(LS_USER);
+      localStorage.removeItem(LS_PASS);
+      document.getElementById('inpUser').value = '';
+      document.getElementById('inpPass').value = '';
+      loadStatus(true);
+    }
+
     async function loadStatus(force = false) {
       try {
-        const res = await fetch(force ? '/api/status?refresh=true' : '/api/status');
+        const headers = {};
+        const u = localStorage.getItem(LS_USER);
+        const p = localStorage.getItem(LS_PASS);
+        if (u && p) {
+          headers['X-Dess-Username'] = u;
+          headers['X-Dess-Password'] = p;
+        }
+        const res = await fetch(force ? '/api/status?refresh=true' : '/api/status', { headers });
         const d = await res.json();
         const dot = document.getElementById('dot');
         dot.style.background = d.color;
@@ -399,6 +694,7 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
         document.getElementById('grid').textContent = `${d.grid_v} В`;
         document.getElementById('batv').textContent = `${d.bat_v} В`;
         document.getElementById('updated').textContent = `Оновлено о ${d.updated_time_short}`;
+        if (d.label === 'Вкажіть логін') toggleAuth(true);
       } catch (e) {
         document.getElementById('label').textContent = 'Помилка з’єднання';
       }
