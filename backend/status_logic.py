@@ -36,6 +36,7 @@ class TelemetrySlice:
     bat_v: float
     bat_soc: Optional[float]
     last_update_ts: datetime
+    device_offline: bool = False
 
 
 @dataclass(frozen=True)
@@ -111,7 +112,9 @@ def evaluate_status(
         reference_now = reference_now.replace(tzinfo=ts.tzinfo)
 
     elapsed_seconds = (reference_now - ts).total_seconds()
-    is_timeout_exceeded = elapsed_seconds > (stale_timeout_minutes * 60)
+    is_timeout_exceeded = telemetry.device_offline or (
+        elapsed_seconds > (stale_timeout_minutes * 60)
+    )
 
     grid_v = round(max(0.0, float(telemetry.grid_v)), 1)
     pv_w = max(0, int(round(float(telemetry.pv_w))))

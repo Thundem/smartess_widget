@@ -456,6 +456,31 @@ def create_app(
         )
         return await cache_service.get_status(creds, force_refresh=refresh)
 
+    @app.get("/api/debug", tags=["System"])
+    async def debug_inverter_telemetry(
+        user: Optional[str] = Query(default=None),
+        username: Optional[str] = Query(default=None, include_in_schema=False),
+        password: Optional[str] = Query(default=None, include_in_schema=False),
+        pass_param: Optional[str] = Query(default=None, alias="pass"),
+        sn: Optional[str] = Query(default=None),
+        x_dess_username: Optional[str] = Header(default=None),
+        x_dess_password: Optional[str] = Header(default=None),
+        authorization: Optional[str] = Header(default=None),
+    ) -> dict[str, object]:
+        creds = resolve_request_credentials(
+            cfg,
+            header_user=x_dess_username,
+            header_pass=x_dess_password,
+            auth_header=authorization,
+            query_user=user or username,
+            query_pass=pass_param or password,
+            sn_override=sn.strip() if sn else None,
+        )
+        if creds is None:
+            return {"error": "Missing credentials"}
+        entry = cache_service.get_or_create_entry(creds)
+        return await entry.client.fetch_debug_snapshot()
+
     @app.get("/health", response_model=HealthResponse, tags=["System"])
     async def health_check() -> HealthResponse:
         primary = cache_service.primary_entry
