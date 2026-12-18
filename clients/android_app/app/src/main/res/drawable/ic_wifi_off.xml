@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="36dp"
+    android:height="36dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Хвилі Wi-Fi (приглушено-світлі) -->
+    <path
+        android:fillColor="#E6F9FAFB"
+        android:pathData="M1,9l2,2c2.88,-2.88 6.79,-4.08 10.53,-3.62l2.19,-2.19C11.17,3.84 5.14,4.87 1,9zM21,11l2,-2c-1.73,-1.73 -3.77,-2.97 -5.97,-3.72l-2.16,2.16C17.16,8.11 19.26,9.26 21,11zM5,13l2,2c1.13,-1.13 2.56,-1.79 4.03,-1.96l-2.29,-2.29C7.35,11.19 6.07,11.95 5,13zM19,13c-0.83,-0.83 -1.79,-1.49 -2.83,-1.95l-2.1,2.1c1.1,0.3 2.12,0.9 2.93,1.85l2,-2zM9,17l3,3 3,-3c-1.65,-1.66 -4.34,-1.66 -6,0z" />
+    <!-- Червона діагональна лінія перекреслення -->
+    <path
+        android:fillColor="#FFF87171"
+        android:pathData="M3.27,2L2,3.27L20.73,22L22,20.73L3.27,2z" />
+</vector>

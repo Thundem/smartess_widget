@@ -37,6 +37,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        SmartEssWidgetProvider.ensureNetworkMonitorRegistered(this)
 
         etServerUrl = findViewById(R.id.et_server_url)
         etUsername = findViewById(R.id.et_username)
@@ -116,6 +117,11 @@ class MainActivity : Activity() {
 
     private fun showPreview(data: InverterStatus) {
         previewBox.visibility = View.VISIBLE
+        if (data.isNetworkDisconnected) {
+            tvPreviewTitle.text = "📵 Немає з'єднання"
+            tvPreviewDetails.text = "Немає підключення до інтернету або сервер недоступний"
+            return
+        }
         val gridFormatted = String.format(Locale.US, "%.1f", data.gridV)
         tvPreviewTitle.text = "● ${data.label} (🔌 ${gridFormatted} В)"
         tvPreviewDetails.text = "☀️ ${data.pvW} Вт · ${data.formatFooterLine()}"

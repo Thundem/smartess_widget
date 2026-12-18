@@ -8,6 +8,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.Network
 import android.view.View
 import android.widget.RemoteViews
 import java.util.Locale
@@ -20,10 +22,12 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
+        ensureNetworkMonitorRegistered(context)
         refreshAllWidgetsAsync(context, forceRefresh = false, pendingResult = goAsync())
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        ensureNetworkMonitorRegistered(context)
         when (intent.action) {
             ACTION_REFRESH -> {
                 showRefreshingState(context)
@@ -31,7 +35,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                 return
             }
             ACTION_PIN_SUCCESS -> {
-                notifyPinConfirmed(context)
+                notifyPinConfirmed()
                 refreshAllWidgetsAsync(context, forceRefresh = false, pendingResult = goAsync())
                 return
             }
@@ -50,7 +54,39 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         @Volatile
         var lastPinCallbackAtMs: Long = 0L
 
+        @Volatile
+        private var networkCallbackRegistered = false
+
         private val executor = Executors.newSingleThreadExecutor()
+
+        fun ensureNetworkMonitorRegistered(context: Context) {
+            if (networkCallbackRegistered) return
+            val appCtx = context.applicationContext
+            synchronized(this) {
+                if (networkCallbackRegistered) return
+                try {
+                    val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                        ?: return
+                    cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                        override fun onAvailable(network: Network) {
+                            triggerImmediateUpdate(appCtx, forceRefresh = false)
+                        }
+
+                        override fun onLost(network: Network) {
+                            executor.execute {
+                                if (!StatusRepository.hasInternetConnection(appCtx)) {
+                                    val offline = StatusRepository.buildNetworkOfflineStatus(appCtx)
+                                    renderStatusToWidgets(appCtx, offline)
+                                }
+                            }
+                        }
+                    })
+                    networkCallbackRegistered = true
+                } catch (_: Exception) {
+                    // Ігноруємо на специфічних прошивках
+                }
+            }
+        }
 
         fun getActiveWidgetIds(context: Context): IntArray {
             val manager = AppWidgetManager.getInstance(context)
@@ -58,7 +94,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             return manager.getAppWidgetIds(component)
         }
 
-        private fun notifyPinConfirmed(context: Context) {
+        private fun notifyPinConfirmed() {
             lastPinCallbackAtMs = System.currentTimeMillis()
         }
 
@@ -68,7 +104,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             }
             return PendingIntent.getActivity(
                 context,
-                2001,
+                3001,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -80,7 +116,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             }
             return PendingIntent.getBroadcast(
                 context,
-                2002,
+                3002,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -92,7 +128,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             }
             return PendingIntent.getBroadcast(
                 context,
-                2003,
+                3003,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -115,39 +151,62 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             val refreshPi = buildRefreshPendingIntent(context)
             val isUnconfigured = data.status == "UNCONFIGURED"
             val dotColor = parseSafeColor(data.colorHex)
-
             val gridText = "🔌 ${String.format(Locale.US, "%.1f", data.gridV)} В"
 
-            for (widgetId in ids) {
-                val views = RemoteViews(context.packageName, R.layout.widget_smartess_v2)
-                views.setInt(R.id.v2_dot_glow, "setColorFilter", dotColor)
-                views.setInt(R.id.v2_dot_core, "setColorFilter", dotColor)
-                views.setTextViewText(R.id.v2_status_label, data.label)
-                views.setViewVisibility(
-                    R.id.v2_stale_badge,
-                    if (data.isStale) View.VISIBLE else View.GONE
+            val blurredBitmap = if (data.isNetworkDisconnected && !isUnconfigured) {
+                OfflineBlurRenderer.renderBlurredCard(
+                    StatusRepository.loadCachedStatus(context, markStale = true)
                 )
+            } else {
+                null
+            }
 
-                if (isUnconfigured) {
-                    views.setTextViewText(R.id.v2_updated_time, "")
-                    views.setTextViewText(R.id.v2_tile_load, "⚡ — Вт")
-                    views.setTextViewText(R.id.v2_tile_battery, "🔋 —")
-                    views.setTextViewText(R.id.v2_tile_grid, "🔌 — В")
-                    views.setTextViewText(R.id.v2_tile_pv, "☀️ — Вт")
-                    views.setOnClickPendingIntent(R.id.v2_widget_root, settingsPi)
+            for (widgetId in ids) {
+                val views = RemoteViews(context.packageName, R.layout.widget_smartess_v3)
+
+                if (data.isNetworkDisconnected && !isUnconfigured) {
+                    views.setViewVisibility(R.id.v3_normal_content, View.GONE)
+                    views.setViewVisibility(R.id.v3_offline_overlay, View.VISIBLE)
+                    if (blurredBitmap != null) {
+                        views.setImageViewBitmap(R.id.v3_iv_blur_bg, blurredBitmap)
+                    }
+                    views.setTextViewText(R.id.v3_tv_offline_title, "Немає з'єднання")
+                    views.setTextViewText(R.id.v3_tv_offline_sub, "Немає підключення до інтернету")
+                    views.setOnClickPendingIntent(R.id.v3_widget_root, refreshPi)
+                    views.setOnClickPendingIntent(R.id.v3_btn_offline_settings, settingsPi)
                 } else {
-                    views.setTextViewText(
-                        R.id.v2_updated_time,
-                        if (data.updatedTimeShort != "--:--") data.updatedTimeShort else ""
+                    views.setViewVisibility(R.id.v3_offline_overlay, View.GONE)
+                    views.setViewVisibility(R.id.v3_normal_content, View.VISIBLE)
+
+                    views.setInt(R.id.v3_dot_glow, "setColorFilter", dotColor)
+                    views.setInt(R.id.v3_dot_core, "setColorFilter", dotColor)
+                    views.setTextViewText(R.id.v3_status_label, data.label)
+                    views.setViewVisibility(
+                        R.id.v3_stale_badge,
+                        if (data.isStale) View.VISIBLE else View.GONE
                     )
-                    views.setTextViewText(R.id.v2_tile_load, "⚡ ${data.loadW} Вт")
-                    views.setTextViewText(R.id.v2_tile_battery, data.formatBatteryText())
-                    views.setTextViewText(R.id.v2_tile_grid, gridText)
-                    views.setTextViewText(R.id.v2_tile_pv, "☀️ ${data.pvW} Вт")
-                    views.setOnClickPendingIntent(R.id.v2_widget_root, refreshPi)
+
+                    if (isUnconfigured) {
+                        views.setTextViewText(R.id.v3_updated_time, "")
+                        views.setTextViewText(R.id.v3_tile_load, "⚡ — Вт")
+                        views.setTextViewText(R.id.v3_tile_battery, "🔋 —")
+                        views.setTextViewText(R.id.v3_tile_grid, "🔌 — В")
+                        views.setTextViewText(R.id.v3_tile_pv, "☀️ — Вт")
+                        views.setOnClickPendingIntent(R.id.v3_widget_root, settingsPi)
+                    } else {
+                        views.setTextViewText(
+                            R.id.v3_updated_time,
+                            if (data.updatedTimeShort != "--:--") data.updatedTimeShort else ""
+                        )
+                        views.setTextViewText(R.id.v3_tile_load, "⚡ ${data.loadW} Вт")
+                        views.setTextViewText(R.id.v3_tile_battery, data.formatBatteryText())
+                        views.setTextViewText(R.id.v3_tile_grid, gridText)
+                        views.setTextViewText(R.id.v3_tile_pv, "☀️ ${data.pvW} Вт")
+                        views.setOnClickPendingIntent(R.id.v3_widget_root, refreshPi)
+                    }
+                    views.setOnClickPendingIntent(R.id.v3_btn_settings, settingsPi)
                 }
 
-                views.setOnClickPendingIntent(R.id.v2_btn_settings, settingsPi)
                 manager.updateAppWidget(widgetId, views)
             }
         }
@@ -161,8 +220,9 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             val manager = AppWidgetManager.getInstance(context)
 
             for (widgetId in ids) {
-                val views = RemoteViews(context.packageName, R.layout.widget_smartess_v2)
-                views.setTextViewText(R.id.v2_status_label, "Оновлення...")
+                val views = RemoteViews(context.packageName, R.layout.widget_smartess_v3)
+                views.setTextViewText(R.id.v3_status_label, "Оновлення...")
+                views.setTextViewText(R.id.v3_tv_offline_title, "Перевірка зв'язку...")
                 manager.partiallyUpdateAppWidget(widgetId, views)
             }
         }

@@ -518,6 +518,8 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
       padding: 20px;
     }
     .card {
+      position: relative;
+      overflow: hidden;
       width: 100%;
       max-width: 370px;
       background: #111827;
@@ -525,6 +527,34 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
       border-radius: 24px;
       padding: 24px;
       box-shadow: 0 20px 40px rgba(0, 0, 0, 0.45);
+    }
+    .offline-overlay {
+      position: absolute;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      background: rgba(11, 15, 25, 0.62);
+      backdrop-filter: blur(9px);
+      -webkit-backdrop-filter: blur(9px);
+      border-radius: 24px;
+      z-index: 10;
+      cursor: pointer;
+    }
+    .offline-overlay.active { display: flex; }
+    .offline-title {
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: #F9FAFB;
+      margin-top: 12px;
+    }
+    .offline-sub {
+      font-size: 0.85rem;
+      color: #CBD5E1;
+      margin-top: 5px;
     }
     .top-row {
       display: flex;
@@ -658,6 +688,15 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
         <button onclick="loadStatus(true)">Оновити</button>
       </div>
     </div>
+
+    <div id="offlineOverlay" class="offline-overlay" onclick="loadStatus(true)">
+      <svg width="42" height="42" viewBox="0 0 24 24" fill="none">
+        <path fill="#F9FAFB" fill-opacity="0.9" d="M1 9l2 2c2.88-2.88 6.79-4.08 10.53-3.62l2.19-2.19C11.17 3.84 5.14 4.87 1 9zm20 2l2-2c-1.73-1.73-3.77-2.97-5.97-3.72l-2.16 2.16C17.16 8.11 19.26 9.26 21 11zM5 13l2 2c1.13-1.13 2.56-1.79 4.03-1.96l-2.29-2.29C7.35 11.19 6.07 11.95 5 13zm14 0c-.83-.83-1.79-1.49-2.83-1.95l-2.1 2.1c1.1.3 2.12.9 2.93 1.85l2-2zm-10 4l3 3 3-3c-1.65-1.66-4.34-1.66-6 0z"/>
+        <path fill="#F87171" d="M3.27 2L2 3.27 20.73 22 22 20.73 3.27 2z"/>
+      </svg>
+      <div class="offline-title">Немає з’єднання</div>
+      <div class="offline-sub">Немає підключення до інтернету</div>
+    </div>
   </div>
   <script>
     const LS_USER = 'smartess_user';
@@ -698,7 +737,9 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
           headers['X-Dess-Password'] = p;
         }
         const res = await fetch(force ? '/api/status?refresh=true' : '/api/status', { headers });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
         const d = await res.json();
+        document.getElementById('offlineOverlay').classList.remove('active');
         const dot = document.getElementById('dot');
         dot.style.background = d.color;
         dot.style.color = d.color;
@@ -712,9 +753,11 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
         document.getElementById('updated').textContent = `Оновлено о ${d.updated_time_short}`;
         if (d.label === 'Вкажіть логін') toggleAuth(true);
       } catch (e) {
-        document.getElementById('label').textContent = 'Помилка з’єднання';
+        document.getElementById('offlineOverlay').classList.add('active');
       }
     }
+    window.addEventListener('offline', () => document.getElementById('offlineOverlay').classList.add('active'));
+    window.addEventListener('online', () => loadStatus(false));
     loadStatus(false);
   </script>
 </body>

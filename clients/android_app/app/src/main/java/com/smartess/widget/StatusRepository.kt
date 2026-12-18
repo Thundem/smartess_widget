@@ -1,6 +1,8 @@
 package com.smartess.widget
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -26,7 +28,8 @@ data class InverterStatus(
     val batV: Double,
     val batSoc: Int?,
     val isStale: Boolean,
-    val updatedTimeShort: String
+    val updatedTimeShort: String,
+    val isNetworkDisconnected: Boolean = false
 ) {
     fun formatBatteryText(): String {
         return if (batSoc != null && batSoc > 0) {
@@ -48,7 +51,24 @@ object StatusRepository {
     private const val KEY_USERNAME = "username"
     private const val KEY_PASSWORD = "password"
     private const val KEY_CACHED_JSON = "cached_status_json"
-    private const val TIMEOUT_MS = 14_000
+    private const val TIMEOUT_MS = 12_000
+
+    fun hasInternetConnection(context: Context): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            val hasInternetCap = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            val hasTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            hasInternetCap && hasTransport
+        } catch (_: Exception) {
+            true
+        }
+    }
 
     fun normalizeServerUrl(raw: String): String {
         var cleaned = raw.trim()
@@ -120,7 +140,32 @@ object StatusRepository {
             batV = obj.optDouble("bat_v", 0.0),
             batSoc = socValue,
             isStale = obj.optBoolean("is_stale", false),
-            updatedTimeShort = obj.optString("updated_time_short", "--:--")
+            updatedTimeShort = obj.optString("updated_time_short", "--:--"),
+            isNetworkDisconnected = false
+        )
+    }
+
+    fun buildNetworkOfflineStatus(context: Context): InverterStatus {
+        val cached = loadCachedStatus(context, markStale = true)
+        if (cached != null) {
+            return cached.copy(
+                isStale = true,
+                isNetworkDisconnected = true
+            )
+        }
+        val nowShort = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        return InverterStatus(
+            status = "OFFLINE",
+            label = "Немає з'єднання",
+            colorHex = "#EF4444",
+            gridV = 0.0,
+            pvW = 0,
+            loadW = 0,
+            batV = 0.0,
+            batSoc = null,
+            isStale = true,
+            updatedTimeShort = nowShort,
+            isNetworkDisconnected = true
         )
     }
 
@@ -137,8 +182,13 @@ object StatusRepository {
                 batV = 0.0,
                 batSoc = null,
                 isStale = false,
-                updatedTimeShort = "--:--"
+                updatedTimeShort = "--:--",
+                isNetworkDisconnected = false
             )
+        }
+
+        if (!hasInternetConnection(context)) {
+            return buildNetworkOfflineStatus(context)
         }
 
         val endpoint = buildString {
@@ -172,21 +222,7 @@ object StatusRepository {
             saveCachedJson(context, body)
             status
         } catch (_: Exception) {
-            loadCachedStatus(context, markStale = true) ?: run {
-                val nowShort = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-                InverterStatus(
-                    status = "OFFLINE",
-                    label = "Немає зв'язку",
-                    colorHex = "#EF4444",
-                    gridV = 0.0,
-                    pvW = 0,
-                    loadW = 0,
-                    batV = 0.0,
-                    batSoc = null,
-                    isStale = true,
-                    updatedTimeShort = nowShort
-                )
-            }
+            buildNetworkOfflineStatus(context)
         } finally {
             conn?.disconnect()
         }
