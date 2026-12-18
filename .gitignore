@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+backend/.env
+
+# Android / Gradle
+clients/android_app/.gradle/
+clients/android_app/build/
+clients/android_app/app/build/
+clients/android_app/local.properties
+*.apk
+*.keystore
+*.jks

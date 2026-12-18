@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF0B0F19"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/widget_bg"
+            android:orientation="vertical"
+            android:padding="22dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="SmartESS Віджет"
+                android:textColor="#FFF9FAFB"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="18dp"
+                android:text="Введіть адресу вашого сервера Render та облікові дані SmartESS / Dessmonitor"
+                android:textColor="#FF9CA3AF"
+                android:textSize="13.5sp" />
+
+            <!-- Прев'ю поточного стану -->
+            <LinearLayout
+                android:id="@+id/preview_box"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="18dp"
+                android:background="@drawable/card_input_bg"
+                android:orientation="vertical"
+                android:padding="14dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/tv_preview_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Статус: —"
+                    android:textColor="#FFF9FAFB"
+                    android:textSize="15.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_preview_details"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text=""
+                    android:textColor="#FFD1D5DB"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="6dp"
+                android:text="URL сервера (Render)"
+                android:textColor="#FFD1D5DB"
+                android:textSize="13sp" />
+
+            <EditText
+                android:id="@+id/et_server_url"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="14dp"
+                android:background="@drawable/card_input_bg"
+                android:hint="https://smartess-xxxx.onrender.com"
+                android:inputType="textUri"
+                android:padding="13dp"
+                android:singleLine="true"
+                android:textColor="#FFF9FAFB"
+                android:textColorHint="#FF6B7280"
+                android:textSize="14.5sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="6dp"
+                android:text="Логін SmartESS (опціонально, якщо є на сервері)"
+                android:textColor="#FFD1D5DB"
+                android:textSize="13sp" />
+
+            <EditText
+                android:id="@+id/et_username"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="14dp"
+                android:background="@drawable/card_input_bg"
+                android:hint="Ваш логін SmartESS"
+                android:inputType="textEmailAddress"
+                android:padding="13dp"
+                android:singleLine="true"
+                android:textColor="#FFF9FAFB"
+                android:textColorHint="#FF6B7280"
+                android:textSize="14.5sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="6dp"
+                android:text="Пароль SmartESS"
+                android:textColor="#FFD1D5DB"
+                android:textSize="13sp" />
+
+            <EditText
+                android:id="@+id/et_password"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="20dp"
+                android:background="@drawable/card_input_bg"
+                android:hint="Ваш пароль SmartESS"
+                android:inputType="textPassword"
+                android:padding="13dp"
+                android:singleLine="true"
+                android:textColor="#FFF9FAFB"
+                android:textColorHint="#FF6B7280"
+                android:textSize="14.5sp" />
+
+            <Button
+                android:id="@+id/btn_save_test"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:background="@drawable/btn_primary_bg"
+                android:text="Зберегти та перевірити зв'язок"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFFFF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btn_pin_widget"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/btn_green_bg"
+                android:text="➕ Додати віджет на головний екран"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFFFF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:gravity="center"
+                android:text="Натискання на сам віджет на робочому столі миттєво оновлює дані, а іконка ⚙ відкриває ці налаштування."
+                android:textColor="#FF6B7280"
+                android:textSize="12sp" />
+
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

@@ -39,8 +39,11 @@ smartess-widget/
 │   ├── .env.example        # Шаблон змінних середовища
 │   └── Dockerfile          # Мультистейдж Docker-образ на базі python:3.11-slim (підтримує $PORT)
 ├── clients/
+│   ├── android_app/        # Нативний Android-додаток (.apk) із готовим віджетом (без KWGT)
 │   ├── ios_scriptable.js   # Готовий скрипт віджета для iPhone (вікно входу + iOS Keychain)
-│   └── android_kwgt.md     # Покрокові формули та змінні Globals (user/pass) для Android (KWGT)
+│   └── android_kwgt.md     # Альтернативні формули для Android (KWGT)
+├── .github/workflows/
+│   └── build-android-apk.yml # Автоматична збірка smartess-widget.apk у GitHub Actions
 └── README.md
 ```
 
@@ -80,5 +83,11 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 3. Додайте віджет Scriptable на робочий стіл iPhone та оберіть скрипт `smartess_widget`.
    *(Також можна мати кілька різних віджетів для різних інверторів, передавши у полі **Parameter** рядок `логін:пароль` або `https://server.onrender.com|логін|пароль`).*
 
-### Android (KWGT)
-У вкладці **Globals** створіть змінні `server`, `user`, `pass` та `url` і вставте формули згідно з [`clients/android_kwgt.md`](clients/android_kwgt.md).
+### Android — Варіант 1 (Рекомендовано: готовий `.apk` у 2 кліки без KWGT)
+GitHub Actions автоматично збирає нативний Android-додаток **`smartess-widget.apk`** (~1.5 МБ):
+1. На смартфоні відкрийте розділ **Releases** вашого GitHub-репозиторію (або вкладку **Actions → Build Android Widget APK → Artifacts**) і завантажте та встановіть **`smartess-widget.apk`**.
+2. Відкрийте додаток **«SmartESS Віджет»**, введіть URL сервера на Render, ваш логін і пароль SmartESS → натисніть **«Зберегти та перевірити зв'язок»**, а потім **«➕ Додати віджет на головний екран»**.
+   - Натискання на сам віджет на робочому столі миттєво оновлює дані, а іконка `⚙` відкриває налаштування.
+
+### Android — Варіант 2 (Через конструктор KWGT)
+Якщо ви використовуєте KWGT, у вкладці **Globals** створіть змінні `server`, `user`, `pass` та `url` і вставте формули згідно з [`clients/android_kwgt.md`](clients/android_kwgt.md).

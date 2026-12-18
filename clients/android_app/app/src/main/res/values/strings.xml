@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SmartESS Віджет</string>
+    <string name="widget_name">SmartESS Інвертор</string>
+    <string name="widget_description">Моніторинг мережі, сонячних панелей та АКБ SmartESS</string>
+</resources>
