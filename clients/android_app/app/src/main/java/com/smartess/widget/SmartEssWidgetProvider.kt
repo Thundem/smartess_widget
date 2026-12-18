@@ -90,8 +90,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             val isUnconfigured = data.status == "UNCONFIGURED"
             val dotColor = parseSafeColor(data.colorHex)
 
-            val gridText = "${String.format(Locale.US, "%.1f", data.gridV)} В"
-            val batVoltageText = "${String.format(Locale.US, "%.1f", data.batV)} В"
+            val gridText = "🔌 ${String.format(Locale.US, "%.1f", data.gridV)} В"
 
             for (widgetId in ids) {
                 val views = RemoteViews(context.packageName, R.layout.widget_smartess)
@@ -105,22 +104,20 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
 
                 if (isUnconfigured) {
                     views.setTextViewText(R.id.tv_updated_time, "")
-                    views.setTextViewText(R.id.tv_pv_power, "☀️ — Вт")
                     views.setTextViewText(R.id.tv_tile_load, "⚡ — Вт")
                     views.setTextViewText(R.id.tv_tile_battery, "🔋 —")
-                    views.setTextViewText(R.id.tv_tile_grid, "— В")
-                    views.setTextViewText(R.id.tv_tile_batv, "— В")
+                    views.setTextViewText(R.id.tv_tile_grid, "🔌 — В")
+                    views.setTextViewText(R.id.tv_tile_pv, "☀️ — Вт")
                     views.setOnClickPendingIntent(R.id.widget_root, settingsPi)
                 } else {
                     views.setTextViewText(
                         R.id.tv_updated_time,
                         if (data.updatedTimeShort != "--:--") data.updatedTimeShort else ""
                     )
-                    views.setTextViewText(R.id.tv_pv_power, "☀️ ${data.pvW} Вт")
                     views.setTextViewText(R.id.tv_tile_load, "⚡ ${data.loadW} Вт")
                     views.setTextViewText(R.id.tv_tile_battery, data.formatBatteryText())
                     views.setTextViewText(R.id.tv_tile_grid, gridText)
-                    views.setTextViewText(R.id.tv_tile_batv, batVoltageText)
+                    views.setTextViewText(R.id.tv_tile_pv, "☀️ ${data.pvW} Вт")
                     views.setOnClickPendingIntent(R.id.widget_root, refreshPi)
                 }
 

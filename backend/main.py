@@ -530,18 +530,18 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 20px;
+      margin-bottom: 18px;
     }
     .status-pill {
       display: flex;
       align-items: center;
-      gap: 10px;
-      font-size: 1.05rem;
-      font-weight: 600;
+      gap: 11px;
+      font-size: 1.35rem;
+      font-weight: 700;
     }
     .dot {
-      width: 12px;
-      height: 12px;
+      width: 13px;
+      height: 13px;
       border-radius: 50%;
       background: #6B7280;
       box-shadow: 0 0 12px currentColor;
@@ -553,12 +553,6 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
       background: rgba(245, 158, 11, 0.15);
       color: #FBBF24;
       display: none;
-    }
-    .pv-row {
-      font-size: 2.25rem;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-      margin: 8px 0 22px;
     }
     .metrics {
       display: grid;
@@ -629,7 +623,6 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
       </div>
       <span id="stale" class="stale-badge">Кеш</span>
     </div>
-    <div id="pv" class="pv-row">☀️ — Вт</div>
     <div class="metrics">
       <div class="metric">
         <div class="metric-label">Споживання</div>
@@ -641,11 +634,11 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
       </div>
       <div class="metric">
         <div class="metric-label">Мережа</div>
-        <div id="grid" class="metric-val">— В</div>
+        <div id="grid" class="metric-val">🔌 — В</div>
       </div>
       <div class="metric">
-        <div class="metric-label">Напруга АКБ</div>
-        <div id="batv" class="metric-val">— В</div>
+        <div class="metric-label">Панелі</div>
+        <div id="pv" class="metric-val">☀️ — Вт</div>
       </div>
     </div>
 
@@ -715,8 +708,7 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
         document.getElementById('load').textContent = `⚡ ${d.load_w} Вт`;
         document.getElementById('bat').textContent =
           (d.bat_soc !== null && d.bat_soc > 0) ? `🔋 ${d.bat_soc}%` : `🔋 ${d.bat_v} В`;
-        document.getElementById('grid').textContent = `${d.grid_v} В`;
-        document.getElementById('batv').textContent = `${d.bat_v} В`;
+        document.getElementById('grid').textContent = `🔌 ${d.grid_v} В`;
         document.getElementById('updated').textContent = `Оновлено о ${d.updated_time_short}`;
         if (d.label === 'Вкажіть логін') toggleAuth(true);
       } catch (e) {
