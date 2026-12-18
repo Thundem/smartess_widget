@@ -10,12 +10,21 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.view.View
 import android.widget.RemoteViews
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 class SmartEssWidgetProvider : AppWidgetProvider() {
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        ensureNetworkMonitorRegistered(context)
+        NetworkRestoreJobService.ensurePeriodicSyncScheduled(context)
+    }
 
     override fun onUpdate(
         context: Context,
@@ -23,6 +32,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         ensureNetworkMonitorRegistered(context)
+        NetworkRestoreJobService.ensurePeriodicSyncScheduled(context)
         refreshAllWidgetsAsync(context, forceRefresh = false, pendingResult = goAsync())
     }
 
@@ -39,7 +49,9 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                 refreshAllWidgetsAsync(context, forceRefresh = false, pendingResult = goAsync())
                 return
             }
-            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_BOOT_COMPLETED -> {
+                NetworkRestoreJobService.ensurePeriodicSyncScheduled(context)
                 refreshAllWidgetsAsync(context, forceRefresh = false, pendingResult = goAsync())
                 return
             }
@@ -57,7 +69,13 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         @Volatile
         private var networkCallbackRegistered = false
 
-        private val executor = Executors.newSingleThreadExecutor()
+        @Volatile
+        private var isCurrentlyShowingOffline = false
+
+        @Volatile
+        private var lastAutoReconnectAttemptMs = 0L
+
+        private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
 
         fun ensureNetworkMonitorRegistered(context: Context) {
             if (networkCallbackRegistered) return
@@ -68,24 +86,60 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                     val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                         ?: return
                     cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+
                         override fun onAvailable(network: Network) {
-                            triggerImmediateUpdate(appCtx, forceRefresh = false)
+                            // Даємо 1.2 с на завершення DHCP/DNS після підключення Wi-Fi або LTE
+                            scheduleRecoveryFetch(appCtx, delayMs = 1200L)
+                        }
+
+                        override fun onCapabilitiesChanged(
+                            network: Network,
+                            networkCapabilities: NetworkCapabilities
+                        ) {
+                            val isValidated =
+                                networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+
+                            if (isValidated && isCurrentlyShowingOffline) {
+                                val now = System.currentTimeMillis()
+                                if (now - lastAutoReconnectAttemptMs > 2000L) {
+                                    lastAutoReconnectAttemptMs = now
+                                    scheduleRecoveryFetch(appCtx, delayMs = 300L)
+                                }
+                            }
                         }
 
                         override fun onLost(network: Network) {
-                            executor.execute {
+                            // Чекаємо 800 мс на випадок плавного перемикання Wi-Fi -> мобільний інтернет (4G)
+                            scheduler.schedule({
                                 if (!StatusRepository.hasInternetConnection(appCtx)) {
                                     val offline = StatusRepository.buildNetworkOfflineStatus(appCtx)
                                     renderStatusToWidgets(appCtx, offline)
                                 }
-                            }
+                            }, 800L, TimeUnit.MILLISECONDS)
                         }
                     })
                     networkCallbackRegistered = true
                 } catch (_: Exception) {
-                    // Ігноруємо на специфічних прошивках
                 }
             }
+        }
+
+        private fun scheduleRecoveryFetch(appCtx: Context, delayMs: Long) {
+            scheduler.schedule({
+                var status = StatusRepository.fetchStatus(appCtx, forceRefresh = false)
+                renderStatusToWidgets(appCtx, status)
+
+                // Якщо DNS/роутер ще піднімався в першу секунду — робимо контрольний повтор через 3 с
+                if (status.isNetworkDisconnected && StatusRepository.hasInternetConnection(appCtx)) {
+                    try {
+                        Thread.sleep(3000L)
+                    } catch (_: InterruptedException) {
+                    }
+                    status = StatusRepository.fetchStatus(appCtx, forceRefresh = false)
+                    renderStatusToWidgets(appCtx, status)
+                }
+            }, delayMs, TimeUnit.MILLISECONDS)
         }
 
         fun getActiveWidgetIds(context: Context): IntArray {
@@ -153,7 +207,18 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             val dotColor = parseSafeColor(data.colorHex)
             val gridText = "🔌 ${String.format(Locale.US, "%.1f", data.gridV)} В"
 
-            val blurredBitmap = if (data.isNetworkDisconnected && !isUnconfigured) {
+            val showOffline = data.isNetworkDisconnected && !isUnconfigured
+            isCurrentlyShowingOffline = showOffline
+
+            if (showOffline) {
+                // Ставимо системний тригер JobScheduler: Android сам розбудить віджет при появі інтернету
+                NetworkRestoreJobService.scheduleWhenOnline(context)
+            } else if (!isUnconfigured) {
+                NetworkRestoreJobService.cancelWaitJob(context)
+                NetworkRestoreJobService.ensurePeriodicSyncScheduled(context)
+            }
+
+            val blurredBitmap = if (showOffline) {
                 OfflineBlurRenderer.renderBlurredCard(
                     StatusRepository.loadCachedStatus(context, markStale = true)
                 )
@@ -164,7 +229,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             for (widgetId in ids) {
                 val views = RemoteViews(context.packageName, R.layout.widget_smartess_v3)
 
-                if (data.isNetworkDisconnected && !isUnconfigured) {
+                if (showOffline) {
                     views.setViewVisibility(R.id.v3_normal_content, View.GONE)
                     views.setViewVisibility(R.id.v3_offline_overlay, View.VISIBLE)
                     if (blurredBitmap != null) {
@@ -236,7 +301,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             forceRefresh: Boolean,
             pendingResult: BroadcastReceiver.PendingResult?
         ) {
-            executor.execute {
+            scheduler.execute {
                 try {
                     val status = StatusRepository.fetchStatus(context, forceRefresh = forceRefresh)
                     renderStatusToWidgets(context, status)
