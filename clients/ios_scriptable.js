@@ -6,21 +6,22 @@
  * SmartESS / Dessmonitor Inverter Status Widget (iOS Scriptable)
  * Рекомендована назва скрипта в додатку Scriptable: smartess_widget
  *
- * Як ввести логін і пароль на iPhone:
- * 1) Найпростіший спосіб (рекомендовано): просто натисніть ▶️ (Play) у додатку Scriptable —
- *    відкриється вікно налаштування URL сервера, логіна та пароля SmartESS.
- *    Дані безпечно зберігаються в системному сховищі iOS Keychain!
- * 2) АБО передайте їх прямо в полі "Parameter" віджета на робочому столі iOS:
- *    - Формат 1: login:password (використає збережений URL сервера)
- *    - Формат 2: https://your-app.onrender.com|login|password
+ * Повна синхронізація можливостей з Android-віджетом:
+ * - Вікно входу (URL сервера Render, логін та пароль SmartESS у захищеному iOS Keychain)
+ * - Єдиний картковий дизайн: зверху статус наявності світла, знизу 4 плитки:
+ *   1) Споживання (⚡ Вт)  2) Акумулятор (🔋 % або В)
+ *   3) Мережа (🔌 В)       4) Панелі (☀️ Вт)
+ * - Повноекранний матово-розмитий стан «Немає з'єднання» з іконкою Wi-Fi при втраті інтернету
+ * - Прискорений інтервал автооновлення iOS Timeline (1 хв в офлайні / 5 хв онлайн)
  */
 
 // ===================== НАЛАШТУВАННЯ ЗА ЗАМОВЧУВАННЯМ =====================
 const DEFAULT_BACKEND_URL = "https://your-backend.onrender.com";
 const REQUEST_TIMEOUT_SECONDS = 12;
-const REFRESH_INTERVAL_MINUTES = 5;
+const REFRESH_ONLINE_MINUTES = 5;
+const REFRESH_OFFLINE_MINUTES = 1; // Прискорене автооновлення при очікуванні відновлення інтернету
 
-// Режим кліку на віджет: "web" (відкрити веб-панель бекенду) або "reload" (оновити скрипт)
+// Режим кліку на віджет: "reload" (примусово оновити віджет) або "web" (відкрити веб-панель)
 const TAP_ACTION_MODE = "web";
 const WEB_PANEL_CUSTOM_URL = "";
 // =========================================================================
@@ -30,7 +31,7 @@ const KEYCHAIN_USER_KEY = "smartess_widget_username";
 const KEYCHAIN_PASS_KEY = "smartess_widget_password";
 
 const BG_COLOR_PRIMARY = "#111827";
-const BG_COLOR_SECONDARY = "#1A2333";
+const TILE_BG_COLOR = "#1F2937";
 const TEXT_PRIMARY = "#F9FAFB";
 const TEXT_MUTED = "#9CA3AF";
 const FALLBACK_OFFLINE_COLOR = "#EF4444";
@@ -53,7 +54,16 @@ function setKeychainValue(key, val) {
 }
 
 function cleanUrl(rawUrl) {
-  return (rawUrl || "").trim().replace(/\/+$/, "");
+  let cleaned = (rawUrl || "").trim();
+  if (!cleaned) return "";
+  if (!/^https?:\/\//i.test(cleaned)) {
+    cleaned = `https://${cleaned}`;
+  }
+  cleaned = cleaned.replace(/\/+$/, "");
+  if (cleaned.toLowerCase().endsWith("/api/status")) {
+    cleaned = cleaned.slice(0, -"/api/status".length).replace(/\/+$/, "");
+  }
+  return cleaned;
 }
 
 function resolveConnectionConfig() {
@@ -64,16 +74,13 @@ function resolveConnectionConfig() {
   const param = (args.widgetParameter || "").trim();
   if (param.length > 0) {
     if (param.includes("|")) {
-      // Формат: https://server.onrender.com|login|password
       const parts = param.split("|");
       if (parts[0].trim()) baseUrl = cleanUrl(parts[0]);
       if (parts[1] !== undefined) username = parts[1].trim();
       if (parts[2] !== undefined) password = parts.slice(2).join("|");
     } else if (/^https?:\/\//i.test(param)) {
-      // Лише URL сервера
       baseUrl = cleanUrl(param);
     } else if (param.includes(":")) {
-      // Формат: login:password
       const idx = param.indexOf(":");
       username = param.slice(0, idx).trim();
       password = param.slice(idx + 1);
@@ -162,9 +169,7 @@ function readLocalCache(username) {
     const fm = FileManager.local();
     const path = getCacheFilePath(username);
     if (fm.fileExists(path)) {
-      const parsed = JSON.parse(fm.readString(path));
-      parsed.is_stale = true;
-      return parsed;
+      return JSON.parse(fm.readString(path));
     }
   } catch (_) {}
   return null;
@@ -186,30 +191,17 @@ async function fetchStatus(conn, forceRefresh = false) {
   try {
     const data = await req.loadJSON();
     if (data && typeof data.status === "string") {
+      data.network_disconnected = false;
       saveLocalCache(conn.username, data);
       return data;
     }
-    throw new Error("Некоректний формат JSON від бекенду");
-  } catch (err) {
-    const cached = readLocalCache(conn.username);
-    if (cached) {
-      return cached;
-    }
-    const now = new Date();
-    const hh = String(now.getHours()).padStart(2, "0");
-    const mm = String(now.getMinutes()).padStart(2, "0");
+    throw new Error("Некоректний формат JSON");
+  } catch (_) {
+    const cached = readLocalCache(conn.username) || {};
     return {
-      status: "OFFLINE",
-      label: "Немає зв’язку",
-      color: FALLBACK_OFFLINE_COLOR,
-      grid_v: 0.0,
-      pv_w: 0,
-      load_w: 0,
-      bat_v: 0.0,
-      bat_soc: null,
+      ...cached,
+      network_disconnected: true,
       is_stale: true,
-      updated_at: now.toISOString(),
-      updated_time_short: `${hh}:${mm}`,
     };
   }
 }
@@ -227,8 +219,8 @@ function formatBatteryMetric(data) {
   return `🔋 ${voltage} В`;
 }
 
-function configureTapAction(widget, baseUrl) {
-  if (TAP_ACTION_MODE === "reload") {
+function configureTapAction(widget, baseUrl, isOffline) {
+  if (isOffline || TAP_ACTION_MODE === "reload") {
     const scriptName = encodeURIComponent(Script.name());
     widget.url = `scriptable:///run/${scriptName}?refresh=1`;
   } else {
@@ -236,86 +228,217 @@ function configureTapAction(widget, baseUrl) {
   }
 }
 
-function buildWidget(data, baseUrl) {
+/**
+ * Генерує м'яко-розмитий силует картки з 4 плитками для фону «Немає з'єднання»
+ * (безпечно для ліміту пам'яті 30 МБ у iOS WidgetKit).
+ */
+function renderFrostedBackground(isMedium, cachedColorHex) {
+  const w = isMedium ? 360 : 170;
+  const h = 170;
+  const ctx = new DrawContext();
+  ctx.size = new Size(w, h);
+  ctx.opaque = true;
+
+  ctx.setFillColor(new Color(BG_COLOR_PRIMARY));
+  ctx.fillRect(new Rect(0, 0, w, h));
+
+  // М'який розсіяний ореол статусу зверху зліва
+  const dotHex = cachedColorHex || "#10B981";
+  for (let r = 22; r >= 6; r -= 4) {
+    ctx.setFillColor(new Color(dotHex, 0.06));
+    ctx.fillEllipse(new Rect(22 - r, 24 - r, r * 2, r * 2));
+  }
+
+  // Силует заголовка
+  for (let blur = 6; blur >= 0; blur -= 2) {
+    ctx.setFillColor(new Color("#F9FAFB", 0.05));
+    const p = new Path();
+    p.addRoundedRect(new Rect(42 - blur / 2, 17 - blur / 2, 86 + blur, 13 + blur), 6, 6);
+    ctx.addPath(p);
+    ctx.fillPath();
+  }
+
+  // Чотири «розмиті» плитки 2x2 під матовим склом
+  const pad = 14;
+  const gap = 8;
+  const topY = 44;
+  const tileW = (w - pad * 2 - gap) / 2;
+  const tileH = (h - topY - pad - gap) / 2;
+
+  const rects = [
+    new Rect(pad, topY, tileW, tileH),
+    new Rect(pad + tileW + gap, topY, tileW, tileH),
+    new Rect(pad, topY + tileH + gap, tileW, tileH),
+    new Rect(pad + tileW + gap, topY + tileH + gap, tileW, tileH),
+  ];
+
+  for (const rc of rects) {
+    for (let spread = 6; spread >= 0; spread -= 3) {
+      ctx.setFillColor(new Color("#263346", 0.22));
+      const p = new Path();
+      p.addRoundedRect(
+        new Rect(rc.x - spread, rc.y - spread, rc.width + spread * 2, rc.height + spread * 2),
+        12,
+        12
+      );
+      ctx.addPath(p);
+      ctx.fillPath();
+    }
+  }
+
+  // Темна матова вуаль поверх силуетів
+  ctx.setFillColor(new Color("#0B0F19", 0.58));
+  ctx.fillRect(new Rect(0, 0, w, h));
+
+  return ctx.getImage();
+}
+
+function addMetricTile(parentStack, title, value, isMedium) {
+  const tile = parentStack.addStack();
+  tile.layoutVertically();
+  tile.backgroundColor = new Color(TILE_BG_COLOR);
+  tile.cornerRadius = 11;
+  tile.setPadding(isMedium ? 7 : 5, isMedium ? 10 : 7, isMedium ? 7 : 5, isMedium ? 8 : 6);
+
+  const lblRow = tile.addStack();
+  lblRow.layoutHorizontally();
+  const lbl = lblRow.addText(title);
+  lbl.font = Font.mediumSystemFont(isMedium ? 10.5 : 8.5);
+  lbl.textColor = new Color(TEXT_MUTED);
+  lbl.lineLimit = 1;
+  lbl.minimumScaleFactor = 0.7;
+  lblRow.addSpacer(); // Розтягує обидві плитки рівно 50/50 по ширині на будь-якому iPhone
+
+  tile.addSpacer(2);
+
+  const valRow = tile.addStack();
+  valRow.layoutHorizontally();
+  const val = valRow.addText(value);
+  val.font = Font.boldRoundedSystemFont(isMedium ? 13.5 : 10.5);
+  val.textColor = new Color(TEXT_PRIMARY);
+  val.lineLimit = 1;
+  val.minimumScaleFactor = 0.65;
+  valRow.addSpacer();
+}
+
+function buildOfflineWidget(data, baseUrl) {
   const isMedium = config.widgetFamily === "medium";
   const widget = new ListWidget();
-
-  const gradient = new LinearGradient();
-  gradient.locations = [0, 1];
-  gradient.colors = [new Color(BG_COLOR_PRIMARY), new Color(BG_COLOR_SECONDARY)];
-  widget.backgroundGradient = gradient;
-  widget.setPadding(14, 15, 14, 15);
+  widget.backgroundColor = new Color(BG_COLOR_PRIMARY);
+  widget.backgroundImage = renderFrostedBackground(isMedium, data.color);
+  widget.setPadding(14, 14, 14, 14);
 
   widget.refreshAfterDate = new Date(
-    Date.now() + REFRESH_INTERVAL_MINUTES * 60 * 1000
+    Date.now() + REFRESH_OFFLINE_MINUTES * 60 * 1000
   );
-  configureTapAction(widget, baseUrl);
+  configureTapAction(widget, baseUrl, true);
+
+  widget.addSpacer();
+
+  const iconRow = widget.addStack();
+  iconRow.layoutHorizontally();
+  iconRow.addSpacer();
+  const sym = SFSymbol.named("wifi.slash");
+  sym.applyFont(Font.semiboldSystemFont(isMedium ? 28 : 24));
+  const iconImg = iconRow.addImage(sym.image);
+  iconImg.imageSize = new Size(isMedium ? 32 : 27, isMedium ? 28 : 24);
+  iconImg.tintColor = new Color("#F87171");
+  iconRow.addSpacer();
+
+  widget.addSpacer(6);
+
+  const titleRow = widget.addStack();
+  titleRow.addSpacer();
+  const title = titleRow.addText("Немає з’єднання");
+  title.font = Font.boldSystemFont(isMedium ? 15 : 12.5);
+  title.textColor = new Color(TEXT_PRIMARY);
+  title.lineLimit = 1;
+  title.minimumScaleFactor = 0.75;
+  titleRow.addSpacer();
+
+  widget.addSpacer(3);
+
+  const subRow = widget.addStack();
+  subRow.addSpacer();
+  const sub = subRow.addText("Немає підключення до інтернету");
+  sub.font = Font.regularSystemFont(isMedium ? 11.5 : 9.5);
+  sub.textColor = new Color("#CBD5E1");
+  sub.centerAlignText();
+  sub.lineLimit = 2;
+  sub.minimumScaleFactor = 0.75;
+  subRow.addSpacer();
+
+  widget.addSpacer();
+  return widget;
+}
+
+function buildOnlineWidget(data, baseUrl) {
+  const isMedium = config.widgetFamily === "medium";
+  const widget = new ListWidget();
+  widget.backgroundColor = new Color(BG_COLOR_PRIMARY);
+  widget.setPadding(12, 12, 12, 12);
+
+  widget.refreshAfterDate = new Date(
+    Date.now() + REFRESH_ONLINE_MINUTES * 60 * 1000
+  );
+  configureTapAction(widget, baseUrl, false);
 
   const statusColorHex = data.color || FALLBACK_OFFLINE_COLOR;
   const statusColor = new Color(statusColorHex);
 
-  // 1. Верхній рядок: кольоровий індикатор + текст стану (label)
+  // Верхній рядок: тільки чи є світло чи нема + час оновлення
   const topRow = widget.addStack();
   topRow.layoutHorizontally();
   topRow.centerAlignContent();
 
   const dot = topRow.addText("●");
-  dot.font = Font.systemFont(12);
+  dot.font = Font.systemFont(isMedium ? 13 : 11);
   dot.textColor = statusColor;
 
   topRow.addSpacer(6);
 
   const statusText = topRow.addText(data.label || "Невідомо");
-  statusText.font = Font.semiboldSystemFont(isMedium ? 15 : 13);
+  statusText.font = Font.boldSystemFont(isMedium ? 15.5 : 13);
   statusText.textColor = new Color(TEXT_PRIMARY);
   statusText.lineLimit = 1;
-  statusText.minimumScaleFactor = 0.8;
+  statusText.minimumScaleFactor = 0.75;
+
+  topRow.addSpacer();
 
   if (data.is_stale) {
-    topRow.addSpacer();
-    const staleTag = topRow.addText("⟳");
-    staleTag.font = Font.mediumSystemFont(11);
+    const staleTag = topRow.addText("⟳ ");
+    staleTag.font = Font.mediumSystemFont(10);
     staleTag.textColor = new Color("#FBBF24");
   }
 
-  widget.addSpacer();
-
-  // 2. Центральний рядок (акцентний, великий шрифт): генерація PV
-  const pvRow = widget.addStack();
-  pvRow.layoutHorizontally();
-  pvRow.centerAlignContent();
-
-  const pvValue = Math.round(Number(data.pv_w || 0));
-  const pvText = pvRow.addText(`☀️ ${pvValue} Вт`);
-  pvText.font = Font.boldRoundedSystemFont(isMedium ? 28 : 22);
-  pvText.textColor = new Color(TEXT_PRIMARY);
-  pvText.lineLimit = 1;
-  pvText.minimumScaleFactor = 0.7;
-
-  if (isMedium && Number(data.grid_v || 0) > 0) {
-    pvRow.addSpacer();
-    const gridBadge = pvRow.addText(`${Number(data.grid_v).toFixed(0)} В`);
-    gridBadge.font = Font.mediumRoundedSystemFont(14);
-    gridBadge.textColor = statusColor;
+  if (data.updated_time_short) {
+    const timeTxt = topRow.addText(data.updated_time_short);
+    timeTxt.font = Font.mediumSystemFont(isMedium ? 10.5 : 9);
+    timeTxt.textColor = new Color("#6B7280");
   }
 
-  widget.addSpacer();
+  widget.addSpacer(8);
 
-  // 3. Нижній рядок (дрібний шрифт): навантаження + батарея + час актуальності
-  const loadValue = Math.round(Number(data.load_w || 0));
-  const batteryText = formatBatteryMetric(data);
-  const timeShort = data.updated_time_short || "--:--";
+  const loadVal = `⚡ ${Math.round(Number(data.load_w || 0))} Вт`;
+  const batVal = formatBatteryMetric(data);
+  const gridVal = `🔌 ${Number(data.grid_v || 0).toFixed(1)} В`;
+  const pvVal = `☀️ ${Math.round(Number(data.pv_w || 0))} Вт`;
 
-  const bottomRow = widget.addStack();
-  bottomRow.layoutHorizontally();
-  bottomRow.centerAlignContent();
+  // Рядок 1 плиток: Споживання | Акумулятор
+  const row1 = widget.addStack();
+  row1.layoutHorizontally();
+  addMetricTile(row1, "Споживання", loadVal, isMedium);
+  row1.addSpacer(isMedium ? 8 : 6);
+  addMetricTile(row1, "Акумулятор", batVal, isMedium);
 
-  const footerLine = `⚡ ${loadValue} Вт · ${batteryText} · ${timeShort}`;
-  const bottomText = bottomRow.addText(footerLine);
-  bottomText.font = Font.mediumSystemFont(isMedium ? 12 : 10.5);
-  bottomText.textColor = new Color(TEXT_MUTED);
-  bottomText.lineLimit = 1;
-  bottomText.minimumScaleFactor = 0.65;
+  widget.addSpacer(isMedium ? 8 : 6);
+
+  // Рядок 2 плиток: Мережа | Панелі
+  const row2 = widget.addStack();
+  row2.layoutHorizontally();
+  addMetricTile(row2, "Мережа", gridVal, isMedium);
+  row2.addSpacer(isMedium ? 8 : 6);
+  addMetricTile(row2, "Панелі", pvVal, isMedium);
 
   return widget;
 }
@@ -335,12 +458,14 @@ async function main() {
   }
 
   const statusData = await fetchStatus(conn, forceRefresh);
-  const widget = buildWidget(statusData, conn.baseUrl);
+  const widget = statusData.network_disconnected
+    ? buildOfflineWidget(statusData, conn.baseUrl)
+    : buildOnlineWidget(statusData, conn.baseUrl);
 
   if (config.runsInWidget) {
     Script.setWidget(widget);
   } else {
-    await widget.presentSmall();
+    await widget.presentMedium();
   }
   Script.complete();
 }
