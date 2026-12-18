@@ -5,48 +5,74 @@
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg"
     android:orientation="vertical"
-    android:paddingStart="14dp"
-    android:paddingTop="12dp"
-    android:paddingEnd="14dp"
-    android:paddingBottom="12dp">
+    android:padding="14dp">
 
-    <!-- Верхній рядок: крапка індикатора + статус + іконка налаштувань -->
+    <!-- Верхній рядок: неонова крапка + статус + час та кнопка налаштувань -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="22dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/tv_status_dot"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="●"
-            android:textColor="#FF6B7280"
-            android:textSize="13sp" />
+        <FrameLayout
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_gravity="center_vertical">
+
+            <ImageView
+                android:id="@+id/iv_dot_glow"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:alpha="0.28"
+                android:contentDescription="@null"
+                android:src="@drawable/circle_dot" />
+
+            <ImageView
+                android:id="@+id/iv_dot_core"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:layout_gravity="center"
+                android:contentDescription="@null"
+                android:src="@drawable/circle_dot" />
+        </FrameLayout>
 
         <TextView
             android:id="@+id/tv_status_label"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
+            android:layout_height="22dp"
+            android:layout_marginStart="7dp"
             android:layout_weight="1"
+            android:autoSizeMaxTextSize="15sp"
+            android:autoSizeMinTextSize="11sp"
+            android:autoSizeStepGranularity="1sp"
+            android:autoSizeTextType="uniform"
             android:ellipsize="end"
+            android:gravity="center_vertical"
             android:maxLines="1"
             android:text="Налаштуйте"
             android:textColor="#FFF9FAFB"
-            android:textSize="13.5sp"
+            android:textSize="15sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/tv_stale_badge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="5dp"
             android:text="⟳"
             android:textColor="#FFFBBF24"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tv_updated_time"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="6dp"
+            android:maxLines="1"
+            android:text=""
+            android:textColor="#FF6B7280"
+            android:textSize="10.5sp" />
 
         <TextView
             android:id="@+id/btn_settings"
@@ -55,39 +81,231 @@
             android:paddingStart="4dp"
             android:paddingEnd="2dp"
             android:text="⚙"
-            android:textColor="#FF9CA3AF"
-            android:textSize="14sp" />
+            android:textColor="#FF6B7280"
+            android:textSize="13.5sp" />
     </LinearLayout>
 
-    <!-- Центральний акцентний рядок: генерація PV -->
+    <!-- Великий рядок генерації сонця (PV) -->
+    <TextView
+        android:id="@+id/tv_pv_power"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginBottom="6dp"
+        android:layout_weight="0.85"
+        android:autoSizeMaxTextSize="30sp"
+        android:autoSizeMinTextSize="17sp"
+        android:autoSizeStepGranularity="1sp"
+        android:autoSizeTextType="uniform"
+        android:ellipsize="end"
+        android:gravity="center_vertical"
+        android:maxLines="1"
+        android:text="☀️ — Вт"
+        android:textColor="#FFF9FAFB"
+        android:textSize="26sp"
+        android:textStyle="bold" />
+
+    <!-- Рядок 1 плиток: Споживання | Акумулятор -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:gravity="center_vertical"
+        android:baselineAligned="false"
         android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/tv_pv_power"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="☀️ — Вт"
-            android:textColor="#FFF9FAFB"
-            android:textSize="22sp"
-            android:textStyle="bold" />
+        <!-- Плитка 1: Споживання -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/metric_tile_bg"
+            android:orientation="vertical"
+            android:paddingStart="10dp"
+            android:paddingTop="5dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="5dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="0.42"
+                android:autoSizeMaxTextSize="11sp"
+                android:autoSizeMinTextSize="8sp"
+                android:autoSizeStepGranularity="1sp"
+                android:autoSizeTextType="uniform"
+                android:ellipsize="end"
+                android:gravity="bottom|start"
+                android:maxLines="1"
+                android:text="Споживання"
+                android:textColor="#FF9CA3AF"
+                android:textSize="10.5sp" />
+
+            <TextView
+                android:id="@+id/tv_tile_load"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="0.58"
+                android:autoSizeMaxTextSize="16sp"
+                android:autoSizeMinTextSize="10sp"
+                android:autoSizeStepGranularity="1sp"
+                android:autoSizeTextType="uniform"
+                android:ellipsize="end"
+                android:gravity="center_vertical|start"
+                android:maxLines="1"
+                android:text="⚡ — Вт"
+                android:textColor="#FFF9FAFB"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Плитка 2: Акумулятор -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/metric_tile_bg"
+            android:orientation="vertical"
+            android:paddingStart="10dp"
+            android:paddingTop="5dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="5dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="0.42"
+                android:autoSizeMaxTextSize="11sp"
+                android:autoSizeMinTextSize="8sp"
+                android:autoSizeStepGranularity="1sp"
+                android:autoSizeTextType="uniform"
+                android:ellipsize="end"
+                android:gravity="bottom|start"
+                android:maxLines="1"
+                android:text="Акумулятор"
+                android:textColor="#FF9CA3AF"
+                android:textSize="10.5sp" />
+
+            <TextView
+                android:id="@+id/tv_tile_battery"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="0.58"
+                android:autoSizeMaxTextSize="16sp"
+                android:autoSizeMinTextSize="10sp"
+                android:autoSizeStepGranularity="1sp"
+                android:autoSizeTextType="uniform"
+                android:ellipsize="end"
+                android:gravity="center_vertical|start"
+                android:maxLines="1"
+                android:text="🔋 —"
+                android:textColor="#FFF9FAFB"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
     </LinearLayout>
 
-    <!-- Нижній рядок: споживання + батарея (SOC% або Вольти) + час -->
-    <TextView
-        android:id="@+id/tv_footer"
+    <!-- Рядок 2 плиток: Мережа | Напруга АКБ -->
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:text="Натисніть ⚙ для входу"
-        android:textColor="#FF9CA3AF"
-        android:textSize="11.5sp" />
+        android:layout_height="0dp"
+        android:layout_marginTop="7dp"
+        android:layout_weight="1"
+        android:baselineAligned="false"
+        android:orientation="horizontal">
+
+        <!-- Плитка 3: Мережа -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/metric_tile_bg"
+            android:orientation="vertical"
+            android:paddingStart="10dp"
+            android:paddingTop="5dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="5dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="0.42"
+                android:autoSizeMaxTextSize="11sp"
+                android:autoSizeMinTextSize="8sp"
+                android:autoSizeStepGranularity="1sp"
+                android:autoSizeTextType="uniform"
+                android:ellipsize="end"
+                android:gravity="bottom|start"
+                android:maxLines="1"
+                android:text="Мережа"
+                android:textColor="#FF9CA3AF"
+                android:textSize="10.5sp" />
+
+            <TextView
+                android:id="@+id/tv_tile_grid"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="0.58"
+                android:autoSizeMaxTextSize="16sp"
+                android:autoSizeMinTextSize="10sp"
+                android:autoSizeStepGranularity="1sp"
+                android:autoSizeTextType="uniform"
+                android:ellipsize="end"
+                android:gravity="center_vertical|start"
+                android:maxLines="1"
+                android:text="— В"
+                android:textColor="#FFF9FAFB"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Плитка 4: Напруга АКБ -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/metric_tile_bg"
+            android:orientation="vertical"
+            android:paddingStart="10dp"
+            android:paddingTop="5dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="5dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="0.42"
+                android:autoSizeMaxTextSize="11sp"
+                android:autoSizeMinTextSize="8sp"
+                android:autoSizeStepGranularity="1sp"
+                android:autoSizeTextType="uniform"
+                android:ellipsize="end"
+                android:gravity="bottom|start"
+                android:maxLines="1"
+                android:text="Напруга АКБ"
+                android:textColor="#FF9CA3AF"
+                android:textSize="10.5sp" />
+
+            <TextView
+                android:id="@+id/tv_tile_batv"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="0.58"
+                android:autoSizeMaxTextSize="16sp"
+                android:autoSizeMinTextSize="10sp"
+                android:autoSizeStepGranularity="1sp"
+                android:autoSizeTextType="uniform"
+                android:ellipsize="end"
+                android:gravity="center_vertical|start"
+                android:maxLines="1"
+                android:text="— В"
+                android:textColor="#FFF9FAFB"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
 
 </LinearLayout>

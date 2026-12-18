@@ -10,6 +10,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.view.View
 import android.widget.RemoteViews
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class SmartEssWidgetProvider : AppWidgetProvider() {
@@ -23,10 +24,16 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == ACTION_REFRESH) {
-            showRefreshingState(context)
-            refreshAllWidgetsAsync(context, forceRefresh = true, pendingResult = goAsync())
-            return
+        when (intent.action) {
+            ACTION_REFRESH -> {
+                showRefreshingState(context)
+                refreshAllWidgetsAsync(context, forceRefresh = true, pendingResult = goAsync())
+                return
+            }
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                refreshAllWidgetsAsync(context, forceRefresh = false, pendingResult = goAsync())
+                return
+            }
         }
         super.onReceive(context, intent)
     }
@@ -81,10 +88,15 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             val settingsPi = buildSettingsPendingIntent(context)
             val refreshPi = buildRefreshPendingIntent(context)
             val isUnconfigured = data.status == "UNCONFIGURED"
+            val dotColor = parseSafeColor(data.colorHex)
+
+            val gridText = "${String.format(Locale.US, "%.1f", data.gridV)} В"
+            val batVoltageText = "${String.format(Locale.US, "%.1f", data.batV)} В"
 
             for (widgetId in ids) {
                 val views = RemoteViews(context.packageName, R.layout.widget_smartess)
-                views.setTextColor(R.id.tv_status_dot, parseSafeColor(data.colorHex))
+                views.setInt(R.id.iv_dot_glow, "setColorFilter", dotColor)
+                views.setInt(R.id.iv_dot_core, "setColorFilter", dotColor)
                 views.setTextViewText(R.id.tv_status_label, data.label)
                 views.setViewVisibility(
                     R.id.tv_stale_badge,
@@ -92,12 +104,23 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                 )
 
                 if (isUnconfigured) {
+                    views.setTextViewText(R.id.tv_updated_time, "")
                     views.setTextViewText(R.id.tv_pv_power, "☀️ — Вт")
-                    views.setTextViewText(R.id.tv_footer, "Натисніть для входу")
+                    views.setTextViewText(R.id.tv_tile_load, "⚡ — Вт")
+                    views.setTextViewText(R.id.tv_tile_battery, "🔋 —")
+                    views.setTextViewText(R.id.tv_tile_grid, "— В")
+                    views.setTextViewText(R.id.tv_tile_batv, "— В")
                     views.setOnClickPendingIntent(R.id.widget_root, settingsPi)
                 } else {
+                    views.setTextViewText(
+                        R.id.tv_updated_time,
+                        if (data.updatedTimeShort != "--:--") data.updatedTimeShort else ""
+                    )
                     views.setTextViewText(R.id.tv_pv_power, "☀️ ${data.pvW} Вт")
-                    views.setTextViewText(R.id.tv_footer, data.formatFooterLine())
+                    views.setTextViewText(R.id.tv_tile_load, "⚡ ${data.loadW} Вт")
+                    views.setTextViewText(R.id.tv_tile_battery, data.formatBatteryText())
+                    views.setTextViewText(R.id.tv_tile_grid, gridText)
+                    views.setTextViewText(R.id.tv_tile_batv, batVoltageText)
                     views.setOnClickPendingIntent(R.id.widget_root, refreshPi)
                 }
 
