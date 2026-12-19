@@ -75,21 +75,6 @@ object WidgetPageRenderer {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
-        // Власний фон картки (у режимі пейджера фон кореневого layout прозорий, щоб при свайпі
-        // сторінка виїжджала цілою карткою із заокругленими кутами)
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val cardRect = RectF(0f, 0f, w.toFloat(), h.toFloat())
-        bgPaint.style = Paint.Style.FILL
-        bgPaint.color = Color.parseColor("#111827")
-        canvas.drawRoundRect(cardRect, 24f * s, 24f * s, bgPaint)
-        bgPaint.style = Paint.Style.STROKE
-        bgPaint.strokeWidth = 1f * s
-        bgPaint.color = Color.parseColor("#1F2937")
-        canvas.drawRoundRect(
-            RectF(0.5f * s, 0.5f * s, w - 0.5f * s, h - 0.5f * s),
-            24f * s, 24f * s, bgPaint
-        )
-
         if (pageIndex == 0) {
             drawInverterPage(canvas, w.toFloat(), h.toFloat(), s, data, showDots = true, isRefreshing = isRefreshing)
         } else {
