@@ -1,6 +1,7 @@
 package com.smartess.widget
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.graphics.Color
@@ -25,6 +26,7 @@ class MainActivity : Activity() {
     private lateinit var etServerUrl: EditText
     private lateinit var etUsername: EditText
     private lateinit var etPassword: EditText
+    private lateinit var tvLoeGroup: TextView
     private lateinit var btnSaveTest: Button
     private lateinit var btnPinWidget: Button
     private lateinit var previewBox: LinearLayout
@@ -34,6 +36,8 @@ class MainActivity : Activity() {
     private lateinit var pbPinLoading: ProgressBar
     private lateinit var tvPinFeedback: TextView
 
+    private var selectedLoeGroup: String = ""
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -42,6 +46,7 @@ class MainActivity : Activity() {
         etServerUrl = findViewById(R.id.et_server_url)
         etUsername = findViewById(R.id.et_username)
         etPassword = findViewById(R.id.et_password)
+        tvLoeGroup = findViewById(R.id.tv_loe_group)
         btnSaveTest = findViewById(R.id.btn_save_test)
         btnPinWidget = findViewById(R.id.btn_pin_widget)
         previewBox = findViewById(R.id.preview_box)
@@ -55,6 +60,12 @@ class MainActivity : Activity() {
         etServerUrl.setText(current.serverUrl)
         etUsername.setText(current.username)
         etPassword.setText(current.password)
+        selectedLoeGroup = current.loeGroup
+        updateLoeGroupDisplay()
+
+        tvLoeGroup.setOnClickListener {
+            showLoeGroupPicker()
+        }
 
         StatusRepository.loadCachedStatus(this, markStale = false)?.let {
             showPreview(it)
@@ -76,6 +87,32 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    private fun updateLoeGroupDisplay() {
+        tvLoeGroup.text = if (selectedLoeGroup.isEmpty()) {
+            "Не вказано (лише інвертор)  ▾"
+        } else {
+            "Група $selectedLoeGroup (Львівобленерго)  ▾"
+        }
+    }
+
+    private fun showLoeGroupPicker() {
+        val groups = StatusRepository.AVAILABLE_GROUPS
+        val labels = groups.map { g ->
+            if (g.isEmpty()) "Не вказано (лише інвертор)" else "Група $g"
+        }.toTypedArray()
+        val checkedIdx = groups.indexOf(selectedLoeGroup).coerceAtLeast(0)
+
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Група відключень Львівобленерго")
+            .setSingleChoiceItems(labels, checkedIdx) { dialog, which ->
+                selectedLoeGroup = groups.getOrElse(which) { "" }
+                updateLoeGroupDisplay()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Скасувати", null)
+            .show()
+    }
+
     private fun persistCurrentInputsIfValid(): Boolean {
         val rawUrl = etServerUrl.text.toString().trim()
         if (rawUrl.isEmpty()) {
@@ -88,7 +125,8 @@ class MainActivity : Activity() {
             context = this,
             serverUrl = normalized,
             username = etUsername.text.toString(),
-            password = etPassword.text.toString()
+            password = etPassword.text.toString(),
+            loeGroup = selectedLoeGroup
         )
         return true
     }
@@ -124,7 +162,18 @@ class MainActivity : Activity() {
         }
         val gridFormatted = String.format(Locale.US, "%.1f", data.gridV)
         tvPreviewTitle.text = "● ${data.label} (🔌 ${gridFormatted} В)"
-        tvPreviewDetails.text = "☀️ ${data.pvW} Вт · ${data.formatFooterLine()}"
+        val baseLine = "☀️ ${data.pvW} Вт · ${data.formatFooterLine()}"
+        val out = data.outages
+        tvPreviewDetails.text = if (out != null && selectedLoeGroup.isNotEmpty()) {
+            val outSummary = if (out.hasOutages) {
+                "🔴 ЛОЕ Група ${out.group}: без світла ${out.totalHoursText}"
+            } else {
+                "🟢 ЛОЕ Група ${out.group}: сьогодні відключень немає"
+            }
+            "$baseLine\n$outSummary"
+        } else {
+            baseLine
+        }
     }
 
     private fun showPinLoadingState() {

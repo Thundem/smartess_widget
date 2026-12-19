@@ -29,7 +29,7 @@ RUN groupadd --gid 10001 appgroup && \
     useradd --uid 10001 --gid appgroup --no-create-home --shell /usr/sbin/nologin appuser
 
 COPY --from=builder /opt/venv /opt/venv
-COPY main.py dessmonitor.py status_logic.py ./
+COPY main.py dessmonitor.py status_logic.py loe_outages.py ios_scriptable_template.js ./
 
 USER appuser
 

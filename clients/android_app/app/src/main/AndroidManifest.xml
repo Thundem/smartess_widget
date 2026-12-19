@@ -31,6 +31,7 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.smartess.widget.ACTION_REFRESH" />
+                <action android:name="com.smartess.widget.ACTION_PAGER_CLICK" />
                 <action android:name="com.smartess.widget.ACTION_PIN_SUCCESS" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -39,6 +40,11 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/smartess_widget_info" />
         </receiver>
+
+        <service
+            android:name=".WidgetPagerRemoteViewsService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
 
         <service
             android:name=".NetworkRestoreJobService"

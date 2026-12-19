@@ -11,6 +11,9 @@ import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
 import java.util.Locale
@@ -36,6 +39,17 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         refreshAllWidgetsAsync(context, forceRefresh = false, pendingResult = goAsync())
     }
 
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        // Перераховуємо співвідношення сторін Canvas-сторінок при зміні розміру віджета
+        appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.a0_w_19_pager_list)
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         ensureNetworkMonitorRegistered(context)
         when (intent.action) {
@@ -46,6 +60,39 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                     showLoadingHint = true,
                     pendingResult = goAsync()
                 )
+                return
+            }
+            ACTION_PAGER_CLICK -> {
+                when (intent.getStringExtra(EXTRA_CLICK_TARGET)) {
+                    "settings" -> {
+                        val settingsIntent = Intent(context, MainActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        }
+                        context.startActivity(settingsIntent)
+                    }
+                    "flip" -> {
+                        val wId = intent.getIntExtra(
+                            AppWidgetManager.EXTRA_APPWIDGET_ID,
+                            AppWidgetManager.INVALID_APPWIDGET_ID
+                        )
+                        val nextPage = intent.getIntExtra(EXTRA_NEXT_PAGE, 1)
+                        if (wId != AppWidgetManager.INVALID_APPWIDGET_ID &&
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        ) {
+                            val rv = RemoteViews(context.packageName, R.layout.a0_widget_card)
+                            rv.setScrollPosition(R.id.a0_w_19_pager_list, nextPage)
+                            AppWidgetManager.getInstance(context).partiallyUpdateAppWidget(wId, rv)
+                        }
+                    }
+                    else -> {
+                        refreshAllWidgetsAsync(
+                            context,
+                            forceRefresh = true,
+                            showLoadingHint = true,
+                            pendingResult = goAsync()
+                        )
+                    }
+                }
                 return
             }
             ACTION_PIN_SUCCESS -> {
@@ -69,10 +116,19 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
 
     companion object {
         const val ACTION_REFRESH = "com.smartess.widget.ACTION_REFRESH"
+        const val ACTION_PAGER_CLICK = "com.smartess.widget.ACTION_PAGER_CLICK"
         const val ACTION_PIN_SUCCESS = "com.smartess.widget.ACTION_PIN_SUCCESS"
+        const val EXTRA_CLICK_TARGET = "click_target"
+        const val EXTRA_NEXT_PAGE = "next_page"
 
         @Volatile
         var lastPinCallbackAtMs: Long = 0L
+
+        @Volatile
+        var isRefreshingOverlayActive: Boolean = false
+
+        @Volatile
+        var latestRenderedStatus: InverterStatus? = null
 
         @Volatile
         private var networkCallbackRegistered = false
@@ -184,6 +240,25 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             )
         }
 
+        private fun buildPagerClickTemplate(context: Context, widgetId: Int): PendingIntent {
+            val intent = Intent(context, SmartEssWidgetProvider::class.java).apply {
+                action = ACTION_PAGER_CLICK
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+            }
+            val mutabilityFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // Для setPendingIntentTemplate + setOnClickFillInIntent Android 12+ вимагає FLAG_MUTABLE із явним ComponentName
+                PendingIntent.FLAG_MUTABLE
+            } else {
+                0
+            }
+            return PendingIntent.getBroadcast(
+                context,
+                4000 + widgetId,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or mutabilityFlag
+            )
+        }
+
         fun buildPinSuccessCallback(context: Context): PendingIntent {
             val intent = Intent(context, SmartEssWidgetProvider::class.java).apply {
                 action = ACTION_PIN_SUCCESS
@@ -205,13 +280,16 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         }
 
         fun renderStatusToWidgets(context: Context, data: InverterStatus) {
+            latestRenderedStatus = data
             val ids = getActiveWidgetIds(context)
             if (ids.isEmpty()) return
 
+            val cfg = StatusRepository.loadSettings(context)
             val manager = AppWidgetManager.getInstance(context)
             val settingsPi = buildSettingsPendingIntent(context)
             val refreshPi = buildRefreshPendingIntent(context)
             val isUnconfigured = data.status == "UNCONFIGURED"
+            val hasLoeGroup = cfg.loeGroup.isNotEmpty() && !isUnconfigured
             val dotColor = parseSafeColor(data.colorHex)
             val gridText = "🔌 ${String.format(Locale.US, "%.1f", data.gridV)} В"
 
@@ -239,6 +317,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
 
                 if (showOffline) {
                     views.setViewVisibility(R.id.a0_w_02_normal_content, View.GONE)
+                    views.setViewVisibility(R.id.a0_w_19_pager_list, View.GONE)
                     views.setViewVisibility(R.id.a0_w_13_offline_overlay, View.VISIBLE)
                     if (blurredBitmap != null) {
                         views.setImageViewBitmap(R.id.a0_w_14_iv_blur_bg, blurredBitmap)
@@ -247,8 +326,28 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                     views.setTextViewText(R.id.a0_w_17_tv_offline_sub, "Немає підключення до інтернету")
                     views.setOnClickPendingIntent(R.id.a0_w_01_root, refreshPi)
                     views.setOnClickPendingIntent(R.id.a0_w_18_btn_offline_settings, settingsPi)
-                } else {
+                    manager.updateAppWidget(widgetId, views)
+                } else if (hasLoeGroup) {
+                    // Двосторінковий режим із вертикальним свайпом (Сторінка 1: Інвертор, Сторінка 2: Відключення ЛОЕ)
                     views.setViewVisibility(R.id.a0_w_13_offline_overlay, View.GONE)
+                    views.setViewVisibility(R.id.a0_w_02_normal_content, View.GONE)
+                    views.setViewVisibility(R.id.a0_w_19_pager_list, View.VISIBLE)
+
+                    val svcIntent = Intent(context, WidgetPagerRemoteViewsService::class.java).apply {
+                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                        this.data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
+                    }
+                    views.setRemoteAdapter(R.id.a0_w_19_pager_list, svcIntent)
+                    views.setPendingIntentTemplate(
+                        R.id.a0_w_19_pager_list,
+                        buildPagerClickTemplate(context, widgetId)
+                    )
+                    manager.updateAppWidget(widgetId, views)
+                    manager.notifyAppWidgetViewDataChanged(widgetId, R.id.a0_w_19_pager_list)
+                } else {
+                    // Односторінковий режим (група не вказана -> свайп та точки навігації вимкнені)
+                    views.setViewVisibility(R.id.a0_w_13_offline_overlay, View.GONE)
+                    views.setViewVisibility(R.id.a0_w_19_pager_list, View.GONE)
                     views.setViewVisibility(R.id.a0_w_02_normal_content, View.VISIBLE)
 
                     views.setInt(R.id.a0_w_03_dot_glow, "setColorFilter", dotColor)
@@ -278,9 +377,8 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                         views.setOnClickPendingIntent(R.id.a0_w_01_root, refreshPi)
                     }
                     views.setOnClickPendingIntent(R.id.a0_w_08_btn_settings, settingsPi)
+                    manager.updateAppWidget(widgetId, views)
                 }
-
-                manager.updateAppWidget(widgetId, views)
             }
         }
 
@@ -292,11 +390,15 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             if (ids.isEmpty()) return
             val manager = AppWidgetManager.getInstance(context)
 
+            isRefreshingOverlayActive = true
             for (widgetId in ids) {
                 val views = RemoteViews(context.packageName, R.layout.a0_widget_card)
                 views.setTextViewText(R.id.a0_w_05_status_label, "Оновлення...")
                 views.setTextViewText(R.id.a0_w_16_tv_offline_title, "Перевірка зв'язку...")
                 manager.partiallyUpdateAppWidget(widgetId, views)
+            }
+            if (cfg.loeGroup.isNotEmpty() && !isCurrentlyShowingOffline) {
+                manager.notifyAppWidgetViewDataChanged(ids, R.id.a0_w_19_pager_list)
             }
         }
 
@@ -327,8 +429,10 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                         }
                     }
                     val status = StatusRepository.fetchStatus(context, forceRefresh = forceRefresh)
+                    isRefreshingOverlayActive = false
                     renderStatusToWidgets(context, status)
                 } finally {
+                    isRefreshingOverlayActive = false
                     pendingResult?.finish()
                 }
             }

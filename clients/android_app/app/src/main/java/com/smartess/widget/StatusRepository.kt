@@ -3,11 +3,13 @@ package com.smartess.widget
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -15,7 +17,26 @@ import java.util.Locale
 data class ConnectionSettings(
     val serverUrl: String,
     val username: String,
-    val password: String
+    val password: String,
+    val loeGroup: String
+)
+
+data class OutageSlot(
+    val start: String,
+    val end: String,
+    val startH: Float,
+    val todayEndH: Float,
+    val label: String,
+    val continuesTomorrow: Boolean
+)
+
+data class OutageSchedule(
+    val group: String,
+    val date: String,
+    val updatedTime: String,
+    val hasOutages: Boolean,
+    val totalHoursText: String,
+    val intervals: List<OutageSlot>
 )
 
 data class InverterStatus(
@@ -29,7 +50,8 @@ data class InverterStatus(
     val batSoc: Int?,
     val isStale: Boolean,
     val updatedTimeShort: String,
-    val isNetworkDisconnected: Boolean = false
+    val isNetworkDisconnected: Boolean = false,
+    val outages: OutageSchedule? = null
 ) {
     fun formatBatteryText(): String {
         return if (batSoc != null && batSoc > 0) {
@@ -50,8 +72,19 @@ object StatusRepository {
     private const val KEY_SERVER_URL = "server_url"
     private const val KEY_USERNAME = "username"
     private const val KEY_PASSWORD = "password"
+    private const val KEY_LOE_GROUP = "loe_group"
     private const val KEY_CACHED_JSON = "cached_status_json"
     private const val TIMEOUT_MS = 12_000
+
+    val AVAILABLE_GROUPS = listOf(
+        "",
+        "1.1", "1.2",
+        "2.1", "2.2",
+        "3.1", "3.2",
+        "4.1", "4.2",
+        "5.1", "5.2",
+        "6.1", "6.2"
+    )
 
     fun hasInternetConnection(context: Context): Boolean {
         return try {
@@ -85,13 +118,21 @@ object StatusRepository {
         return cleaned
     }
 
-    fun saveSettings(context: Context, serverUrl: String, username: String, password: String) {
+    fun saveSettings(
+        context: Context,
+        serverUrl: String,
+        username: String,
+        password: String,
+        loeGroup: String
+    ) {
         val normalizedUrl = normalizeServerUrl(serverUrl)
+        val normGroup = loeGroup.trim().takeIf { it in AVAILABLE_GROUPS } ?: ""
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_SERVER_URL, normalizedUrl)
             .putString(KEY_USERNAME, username.trim())
             .putString(KEY_PASSWORD, password)
+            .putString(KEY_LOE_GROUP, normGroup)
             .apply()
     }
 
@@ -100,7 +141,8 @@ object StatusRepository {
         return ConnectionSettings(
             serverUrl = prefs.getString(KEY_SERVER_URL, "") ?: "",
             username = prefs.getString(KEY_USERNAME, "") ?: "",
-            password = prefs.getString(KEY_PASSWORD, "") ?: ""
+            password = prefs.getString(KEY_PASSWORD, "") ?: "",
+            loeGroup = prefs.getString(KEY_LOE_GROUP, "") ?: ""
         )
     }
 
@@ -122,6 +164,35 @@ object StatusRepository {
             .apply()
     }
 
+    private fun parseOutagesObject(outObj: JSONObject?): OutageSchedule? {
+        if (outObj == null) return null
+        val arr: JSONArray? = outObj.optJSONArray("intervals")
+        val slots = mutableListOf<OutageSlot>()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                slots.add(
+                    OutageSlot(
+                        start = item.optString("start", ""),
+                        end = item.optString("end", ""),
+                        startH = item.optDouble("start_h", 0.0).toFloat(),
+                        todayEndH = item.optDouble("today_end_h", 0.0).toFloat(),
+                        label = item.optString("label", ""),
+                        continuesTomorrow = item.optBoolean("continues_tomorrow", false)
+                    )
+                )
+            }
+        }
+        return OutageSchedule(
+            group = outObj.optString("group", ""),
+            date = outObj.optString("date", ""),
+            updatedTime = outObj.optString("updated_time", ""),
+            hasOutages = outObj.optBoolean("has_outages", slots.isNotEmpty()),
+            totalHoursText = outObj.optString("total_hours_text", "0 год"),
+            intervals = slots
+        )
+    }
+
     fun parseJson(rawJson: String): InverterStatus {
         val obj = JSONObject(rawJson)
         val socValue: Int? = if (!obj.isNull("bat_soc")) {
@@ -130,6 +201,7 @@ object StatusRepository {
         } else {
             null
         }
+        val outObj = if (!obj.isNull("outages")) obj.optJSONObject("outages") else null
         return InverterStatus(
             status = obj.optString("status", "OFFLINE"),
             label = obj.optString("label", "Невідомо"),
@@ -141,7 +213,8 @@ object StatusRepository {
             batSoc = socValue,
             isStale = obj.optBoolean("is_stale", false),
             updatedTimeShort = obj.optString("updated_time_short", "--:--"),
-            isNetworkDisconnected = false
+            isNetworkDisconnected = false,
+            outages = parseOutagesObject(outObj)
         )
     }
 
@@ -191,10 +264,19 @@ object StatusRepository {
             return buildNetworkOfflineStatus(context)
         }
 
+        val queryParams = mutableListOf<String>()
+        if (forceRefresh) queryParams.add("refresh=true")
+        if (cfg.loeGroup.isNotEmpty()) {
+            queryParams.add("group=" + URLEncoder.encode(cfg.loeGroup, "UTF-8"))
+        }
+
         val endpoint = buildString {
             append(cfg.serverUrl)
             append("/api/status")
-            if (forceRefresh) append("?refresh=true")
+            if (queryParams.isNotEmpty()) {
+                append("?")
+                append(queryParams.joinToString("&"))
+            }
         }
 
         var conn: HttpURLConnection? = null
@@ -207,6 +289,9 @@ object StatusRepository {
                 if (cfg.username.isNotEmpty() && cfg.password.isNotEmpty()) {
                     setRequestProperty("X-Dess-Username", cfg.username)
                     setRequestProperty("X-Dess-Password", cfg.password)
+                }
+                if (cfg.loeGroup.isNotEmpty()) {
+                    setRequestProperty("X-Loe-Group", cfg.loeGroup)
                 }
             }
 
