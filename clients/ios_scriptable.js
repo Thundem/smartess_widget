@@ -544,21 +544,21 @@ function renderFrostedBackground(isMedium, cachedColorHex) {
 }
 
 function addPageDotsColumn(outerRow, activePage) {
+  // Однакова ширина та позиція колонки на обох сторінках: активна точка відрізняється лише кольором
+  // (розмір однаковий), тож при перемиканні точки не «стрибають».
   outerRow.addSpacer(6);
   const dotsCol = outerRow.addStack();
   dotsCol.layoutVertically();
   dotsCol.centerAlignContent();
+  dotsCol.size = new Size(8, 0);
   dotsCol.addSpacer();
 
-  const d0 = dotsCol.addText("●");
-  d0.font = Font.systemFont(activePage === 0 ? 7.5 : 6);
-  d0.textColor = activePage === 0 ? new Color("#F9FAFB") : new Color("#6B7280", 0.45);
-
-  dotsCol.addSpacer(4);
-
-  const d1 = dotsCol.addText("●");
-  d1.font = Font.systemFont(activePage === 1 ? 7.5 : 6);
-  d1.textColor = activePage === 1 ? new Color("#F9FAFB") : new Color("#6B7280", 0.45);
+  for (let i = 0; i < 2; i++) {
+    const d = dotsCol.addText("●");
+    d.font = Font.systemFont(7);
+    d.textColor = activePage === i ? new Color("#F9FAFB") : new Color("#6B7280", 0.45);
+    if (i === 0) dotsCol.addSpacer(4);
+  }
 
   dotsCol.addSpacer();
 }
@@ -683,7 +683,9 @@ function buildInverterPageWidget(data, conn, showDots) {
     timeTxt.textColor = new Color("#6B7280");
   }
 
-  mainCol.addSpacer(8);
+  // Гнучкий відступ (як на сторінці відключень), щоб обидві сторінки займали ВСЮ висоту віджета
+  // і колонка точок стояла в одному й тому ж місці на обох сторінках.
+  mainCol.addSpacer();
 
   const loadVal = `⚡ ${Math.round(Number(data.load_w || 0))} Вт`;
   const batVal = formatBatteryMetric(data);

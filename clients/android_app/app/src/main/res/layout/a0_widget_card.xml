@@ -293,14 +293,12 @@
     </LinearLayout>
 
     <!-- ШАР 1Б: Двосторінковий вертикальний свайп-пейджер (активний, коли вказана група ЛОЕ) -->
-    <ListView
+    <!-- StackView: свайп вгору/вниз завжди доводиться до кінця (snap) — одна повна сторінка за раз -->
+    <StackView
         android:id="@+id/a0_w_19_pager_list"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:divider="@null"
-        android:dividerHeight="0dp"
-        android:overScrollMode="never"
-        android:scrollbars="none"
+        android:loopViews="true"
         android:visibility="gone" />
 
     <!-- ШАР 2: Повноекранний розмитий оверлей «Немає з'єднання» (коли немає інтернету) -->

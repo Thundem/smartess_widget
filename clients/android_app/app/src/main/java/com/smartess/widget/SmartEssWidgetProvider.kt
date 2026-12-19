@@ -76,11 +76,9 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                             AppWidgetManager.INVALID_APPWIDGET_ID
                         )
                         val nextPage = intent.getIntExtra(EXTRA_NEXT_PAGE, 1)
-                        if (wId != AppWidgetManager.INVALID_APPWIDGET_ID &&
-                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                        ) {
+                        if (wId != AppWidgetManager.INVALID_APPWIDGET_ID) {
                             val rv = RemoteViews(context.packageName, R.layout.a0_widget_card)
-                            rv.setScrollPosition(R.id.a0_w_19_pager_list, nextPage)
+                            rv.setDisplayedChild(R.id.a0_w_19_pager_list, nextPage)
                             AppWidgetManager.getInstance(context).partiallyUpdateAppWidget(wId, rv)
                         }
                     }
@@ -318,6 +316,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                 if (showOffline) {
                     views.setViewVisibility(R.id.a0_w_02_normal_content, View.GONE)
                     views.setViewVisibility(R.id.a0_w_19_pager_list, View.GONE)
+                    views.setInt(R.id.a0_w_01_root, "setBackgroundResource", R.drawable.widget_bg)
                     views.setViewVisibility(R.id.a0_w_13_offline_overlay, View.VISIBLE)
                     if (blurredBitmap != null) {
                         views.setImageViewBitmap(R.id.a0_w_14_iv_blur_bg, blurredBitmap)
@@ -332,6 +331,8 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                     views.setViewVisibility(R.id.a0_w_13_offline_overlay, View.GONE)
                     views.setViewVisibility(R.id.a0_w_02_normal_content, View.GONE)
                     views.setViewVisibility(R.id.a0_w_19_pager_list, View.VISIBLE)
+                    // Фон малює сама сторінка-картка (щоб при свайпі виїжджала ціла картка)
+                    views.setInt(R.id.a0_w_01_root, "setBackgroundColor", Color.TRANSPARENT)
 
                     val svcIntent = Intent(context, WidgetPagerRemoteViewsService::class.java).apply {
                         putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
@@ -349,6 +350,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                     views.setViewVisibility(R.id.a0_w_13_offline_overlay, View.GONE)
                     views.setViewVisibility(R.id.a0_w_19_pager_list, View.GONE)
                     views.setViewVisibility(R.id.a0_w_02_normal_content, View.VISIBLE)
+                    views.setInt(R.id.a0_w_01_root, "setBackgroundResource", R.drawable.widget_bg)
 
                     views.setInt(R.id.a0_w_03_dot_glow, "setColorFilter", dotColor)
                     views.setInt(R.id.a0_w_04_dot_core, "setColorFilter", dotColor)
