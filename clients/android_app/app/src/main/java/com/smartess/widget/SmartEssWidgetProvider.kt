@@ -40,8 +40,12 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         ensureNetworkMonitorRegistered(context)
         when (intent.action) {
             ACTION_REFRESH -> {
-                showRefreshingState(context)
-                refreshAllWidgetsAsync(context, forceRefresh = true, pendingResult = goAsync())
+                refreshAllWidgetsAsync(
+                    context,
+                    forceRefresh = true,
+                    showLoadingHint = true,
+                    pendingResult = goAsync()
+                )
                 return
             }
             ACTION_PIN_SUCCESS -> {
@@ -51,6 +55,10 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             }
             Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_BOOT_COMPLETED -> {
+                // Миттєво відновлюємо вигляд віджета зі збереженими даними одразу після оновлення APK
+                StatusRepository.loadCachedStatus(context, markStale = false)?.let { cached ->
+                    renderStatusToWidgets(context, cached)
+                }
                 NetworkRestoreJobService.ensurePeriodicSyncScheduled(context)
                 refreshAllWidgetsAsync(context, forceRefresh = false, pendingResult = goAsync())
                 return
@@ -227,49 +235,49 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             }
 
             for (widgetId in ids) {
-                val views = RemoteViews(context.packageName, R.layout.widget_smartess_v3)
+                val views = RemoteViews(context.packageName, R.layout.a0_widget_card)
 
                 if (showOffline) {
-                    views.setViewVisibility(R.id.v3_normal_content, View.GONE)
-                    views.setViewVisibility(R.id.v3_offline_overlay, View.VISIBLE)
+                    views.setViewVisibility(R.id.a0_w_02_normal_content, View.GONE)
+                    views.setViewVisibility(R.id.a0_w_13_offline_overlay, View.VISIBLE)
                     if (blurredBitmap != null) {
-                        views.setImageViewBitmap(R.id.v3_iv_blur_bg, blurredBitmap)
+                        views.setImageViewBitmap(R.id.a0_w_14_iv_blur_bg, blurredBitmap)
                     }
-                    views.setTextViewText(R.id.v3_tv_offline_title, "Немає з'єднання")
-                    views.setTextViewText(R.id.v3_tv_offline_sub, "Немає підключення до інтернету")
-                    views.setOnClickPendingIntent(R.id.v3_widget_root, refreshPi)
-                    views.setOnClickPendingIntent(R.id.v3_btn_offline_settings, settingsPi)
+                    views.setTextViewText(R.id.a0_w_16_tv_offline_title, "Немає з'єднання")
+                    views.setTextViewText(R.id.a0_w_17_tv_offline_sub, "Немає підключення до інтернету")
+                    views.setOnClickPendingIntent(R.id.a0_w_01_root, refreshPi)
+                    views.setOnClickPendingIntent(R.id.a0_w_18_btn_offline_settings, settingsPi)
                 } else {
-                    views.setViewVisibility(R.id.v3_offline_overlay, View.GONE)
-                    views.setViewVisibility(R.id.v3_normal_content, View.VISIBLE)
+                    views.setViewVisibility(R.id.a0_w_13_offline_overlay, View.GONE)
+                    views.setViewVisibility(R.id.a0_w_02_normal_content, View.VISIBLE)
 
-                    views.setInt(R.id.v3_dot_glow, "setColorFilter", dotColor)
-                    views.setInt(R.id.v3_dot_core, "setColorFilter", dotColor)
-                    views.setTextViewText(R.id.v3_status_label, data.label)
+                    views.setInt(R.id.a0_w_03_dot_glow, "setColorFilter", dotColor)
+                    views.setInt(R.id.a0_w_04_dot_core, "setColorFilter", dotColor)
+                    views.setTextViewText(R.id.a0_w_05_status_label, data.label)
                     views.setViewVisibility(
-                        R.id.v3_stale_badge,
+                        R.id.a0_w_06_stale_badge,
                         if (data.isStale) View.VISIBLE else View.GONE
                     )
 
                     if (isUnconfigured) {
-                        views.setTextViewText(R.id.v3_updated_time, "")
-                        views.setTextViewText(R.id.v3_tile_load, "⚡ — Вт")
-                        views.setTextViewText(R.id.v3_tile_battery, "🔋 —")
-                        views.setTextViewText(R.id.v3_tile_grid, "🔌 — В")
-                        views.setTextViewText(R.id.v3_tile_pv, "☀️ — Вт")
-                        views.setOnClickPendingIntent(R.id.v3_widget_root, settingsPi)
+                        views.setTextViewText(R.id.a0_w_07_updated_time, "")
+                        views.setTextViewText(R.id.a0_w_09_tile_load, "⚡ — Вт")
+                        views.setTextViewText(R.id.a0_w_10_tile_battery, "🔋 —")
+                        views.setTextViewText(R.id.a0_w_11_tile_grid, "🔌 — В")
+                        views.setTextViewText(R.id.a0_w_12_tile_pv, "☀️ — Вт")
+                        views.setOnClickPendingIntent(R.id.a0_w_01_root, settingsPi)
                     } else {
                         views.setTextViewText(
-                            R.id.v3_updated_time,
+                            R.id.a0_w_07_updated_time,
                             if (data.updatedTimeShort != "--:--") data.updatedTimeShort else ""
                         )
-                        views.setTextViewText(R.id.v3_tile_load, "⚡ ${data.loadW} Вт")
-                        views.setTextViewText(R.id.v3_tile_battery, data.formatBatteryText())
-                        views.setTextViewText(R.id.v3_tile_grid, gridText)
-                        views.setTextViewText(R.id.v3_tile_pv, "☀️ ${data.pvW} Вт")
-                        views.setOnClickPendingIntent(R.id.v3_widget_root, refreshPi)
+                        views.setTextViewText(R.id.a0_w_09_tile_load, "⚡ ${data.loadW} Вт")
+                        views.setTextViewText(R.id.a0_w_10_tile_battery, data.formatBatteryText())
+                        views.setTextViewText(R.id.a0_w_11_tile_grid, gridText)
+                        views.setTextViewText(R.id.a0_w_12_tile_pv, "☀️ ${data.pvW} Вт")
+                        views.setOnClickPendingIntent(R.id.a0_w_01_root, refreshPi)
                     }
-                    views.setOnClickPendingIntent(R.id.v3_btn_settings, settingsPi)
+                    views.setOnClickPendingIntent(R.id.a0_w_08_btn_settings, settingsPi)
                 }
 
                 manager.updateAppWidget(widgetId, views)
@@ -285,24 +293,39 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             val manager = AppWidgetManager.getInstance(context)
 
             for (widgetId in ids) {
-                val views = RemoteViews(context.packageName, R.layout.widget_smartess_v3)
-                views.setTextViewText(R.id.v3_status_label, "Оновлення...")
-                views.setTextViewText(R.id.v3_tv_offline_title, "Перевірка зв'язку...")
+                val views = RemoteViews(context.packageName, R.layout.a0_widget_card)
+                views.setTextViewText(R.id.a0_w_05_status_label, "Оновлення...")
+                views.setTextViewText(R.id.a0_w_16_tv_offline_title, "Перевірка зв'язку...")
                 manager.partiallyUpdateAppWidget(widgetId, views)
             }
         }
 
         fun triggerImmediateUpdate(context: Context, forceRefresh: Boolean = true) {
-            refreshAllWidgetsAsync(context.applicationContext, forceRefresh, pendingResult = null)
+            refreshAllWidgetsAsync(
+                context.applicationContext,
+                forceRefresh = forceRefresh,
+                showLoadingHint = false,
+                pendingResult = null
+            )
         }
 
         private fun refreshAllWidgetsAsync(
             context: Context,
             forceRefresh: Boolean,
+            showLoadingHint: Boolean = false,
             pendingResult: BroadcastReceiver.PendingResult?
         ) {
             scheduler.execute {
                 try {
+                    if (showLoadingHint) {
+                        showRefreshingState(context)
+                        if (!StatusRepository.hasInternetConnection(context)) {
+                            try {
+                                Thread.sleep(450L)
+                            } catch (_: InterruptedException) {
+                            }
+                        }
+                    }
                     val status = StatusRepository.fetchStatus(context, forceRefresh = forceRefresh)
                     renderStatusToWidgets(context, status)
                 } finally {

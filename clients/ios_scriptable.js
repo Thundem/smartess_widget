@@ -4,24 +4,29 @@
 
 /**
  * SmartESS / Dessmonitor Inverter Status Widget (iOS Scriptable)
+ * Версія: 1.6.0
  * Рекомендована назва скрипта в додатку Scriptable: smartess_widget
  *
  * Повна синхронізація можливостей з Android-віджетом:
  * - Вікно входу (URL сервера Render, логін та пароль SmartESS у захищеному iOS Keychain)
+ * - Вбудоване оновлення скрипта в 1 клік («Оновити віджет з GitHub») зі 100% збереженням даних входу
  * - Єдиний картковий дизайн: зверху статус наявності світла, знизу 4 плитки:
  *   1) Споживання (⚡ Вт)  2) Акумулятор (🔋 % або В)
  *   3) Мережа (🔌 В)       4) Панелі (☀️ Вт)
- * - Повноекранний матово-розмитий стан «Немає з'єднання» з іконкою Wi-Fi при втраті інтернету
- * - Прискорений інтервал автооновлення iOS Timeline (1 хв в офлайні / 5 хв онлайн)
+ * - Повноекранний матово-розмитий стан «Немає з'єднання» із суцільними дугами іконки Wi-Fi
  */
 
 // ===================== НАЛАШТУВАННЯ ЗА ЗАМОВЧУВАННЯМ =====================
 const DEFAULT_BACKEND_URL = "https://your-backend.onrender.com";
+const GITHUB_RAW_SCRIPT_URL =
+  "https://raw.githubusercontent.com/Thundem/smartess_widget/main/clients/ios_scriptable.js";
+const SCRIPT_VERSION = "1.6.0";
+
 const REQUEST_TIMEOUT_SECONDS = 12;
 const REFRESH_ONLINE_MINUTES = 5;
-const REFRESH_OFFLINE_MINUTES = 1; // Прискорене автооновлення при очікуванні відновлення інтернету
+const REFRESH_OFFLINE_MINUTES = 1;
 
-// Режим кліку на віджет: "reload" (примусово оновити віджет) або "web" (відкрити веб-панель)
+// Режим кліку на віджет: "web" (відкрити веб-панель) або "reload" (примусово оновити віджет)
 const TAP_ACTION_MODE = "web";
 const WEB_PANEL_CUSTOM_URL = "";
 // =========================================================================
@@ -90,6 +95,43 @@ function resolveConnectionConfig() {
   return { baseUrl, username, password };
 }
 
+/**
+ * Оновлює код скрипта в додатку Scriptable напряму з GitHub без видалення віджета.
+ * Усі збережені дані (URL, логін, пароль) залишаються недоторканими в iOS Keychain.
+ */
+async function updateScriptFromGitHub() {
+  const info = new Alert();
+  try {
+    const req = new Request(`${GITHUB_RAW_SCRIPT_URL}?t=${Date.now()}`);
+    req.timeoutInterval = 12;
+    const latestCode = await req.loadString();
+
+    if (
+      !latestCode ||
+      !latestCode.includes("SmartESS / Dessmonitor Inverter Status Widget")
+    ) {
+      throw new Error("Отримано некоректний вміст файлу");
+    }
+
+    const scriptPath = module.filename;
+    const fm = scriptPath.includes("iCloud")
+      ? FileManager.iCloud()
+      : FileManager.local();
+    fm.writeString(scriptPath, latestCode);
+
+    info.title = "✅ Віджет оновлено";
+    info.message =
+      "Нову версію скрипта завантажено та встановлено. Ваш URL, логін і пароль збережено автоматично.";
+    info.addAction("Чудово");
+    await info.presentAlert();
+  } catch (err) {
+    info.title = "Помилка оновлення";
+    info.message = `Не вдалося завантажити оновлення з GitHub: ${err.message || err}`;
+    info.addAction("OK");
+    await info.presentAlert();
+  }
+}
+
 async function promptCredentialsSetup(currentConfig) {
   const alert = new Alert();
   alert.title = "Налаштування SmartESS";
@@ -135,15 +177,20 @@ async function runInteractiveMenuIfNeeded(configObj) {
   }
 
   const menu = new Alert();
-  menu.title = "SmartESS Віджет";
+  menu.title = `SmartESS Віджет (v${SCRIPT_VERSION})`;
   menu.message = `Сервер: ${configObj.baseUrl}\nАкаунт: ${configObj.username || "(налаштовано на сервері)"}`;
   menu.addAction("Показати прев’ю віджета");
   menu.addAction("Змінити логін / сервер");
+  menu.addAction("Оновити віджет з GitHub");
   menu.addCancelAction("Закрити");
 
   const action = await menu.presentSheet();
   if (action === 1) {
     return await promptCredentialsSetup(configObj);
+  }
+  if (action === 2) {
+    await updateScriptFromGitHub();
+    return configObj;
   }
   if (action === -1) {
     return null;
@@ -229,6 +276,80 @@ function configureTapAction(widget, baseUrl, isOffline) {
 }
 
 /**
+ * Малює іконку «Немає інтернету» з трьома повністю суцільними білими дугами Wi-Fi
+ * та червоною діагональною лінією (ідентично до Android та веб-панелі, без розривів у дугах).
+ */
+function renderContinuousWifiOffIcon() {
+  const size = 120; // Retina 3x для 40pt
+  const scale = size / 24;
+  const ctx = new DrawContext();
+  ctx.size = new Size(size, size);
+  ctx.opaque = false;
+
+  const cx = 12 * scale;
+  const cy = 19 * scale;
+  const radii = [13.6 * scale, 9.5 * scale, 5.4 * scale];
+  const startRad = (-133 * Math.PI) / 180;
+  const endRad = (-47 * Math.PI) / 180;
+  const steps = 36;
+
+  ctx.setStrokeColor(new Color("#F9FAFB", 0.95));
+  ctx.setLineWidth(2.15 * scale);
+
+  for (const r of radii) {
+    const arcPath = new Path();
+    for (let i = 0; i <= steps; i++) {
+      const theta = startRad + ((endRad - startRad) * i) / steps;
+      const px = cx + r * Math.cos(theta);
+      const py = cy + r * Math.sin(theta);
+      if (i === 0) {
+        arcPath.move(new Point(px, py));
+      } else {
+        arcPath.addLine(new Point(px, py));
+      }
+    }
+    ctx.addPath(arcPath);
+    ctx.strokePath();
+
+    // Округлені кінці суцільної дуги
+    const capR = (2.15 * scale) / 2;
+    ctx.setFillColor(new Color("#F9FAFB", 0.95));
+    for (const angle of [startRad, endRad]) {
+      const capX = cx + r * Math.cos(angle);
+      const capY = cy + r * Math.sin(angle);
+      ctx.fillEllipse(new Rect(capX - capR, capY - capR, capR * 2, capR * 2));
+    }
+  }
+
+  // Центральна нижня крапка Wi-Fi
+  const dotR = 1.55 * scale;
+  ctx.setFillColor(new Color("#F9FAFB", 0.95));
+  ctx.fillEllipse(new Rect(cx - dotR, cy - dotR, dotR * 2, dotR * 2));
+
+  // Червона діагональна лінія перекреслення зі скругленими кінцями
+  const x1 = 4.2 * scale;
+  const y1 = 3.6 * scale;
+  const x2 = 19.8 * scale;
+  const y2 = 20.4 * scale;
+  const slashWidth = 2.25 * scale;
+
+  const slashPath = new Path();
+  slashPath.move(new Point(x1, y1));
+  slashPath.addLine(new Point(x2, y2));
+  ctx.setStrokeColor(new Color("#F87171"));
+  ctx.setLineWidth(slashWidth);
+  ctx.addPath(slashPath);
+  ctx.strokePath();
+
+  const sCap = slashWidth / 2;
+  ctx.setFillColor(new Color("#F87171"));
+  ctx.fillEllipse(new Rect(x1 - sCap, y1 - sCap, sCap * 2, sCap * 2));
+  ctx.fillEllipse(new Rect(x2 - sCap, y2 - sCap, sCap * 2, sCap * 2));
+
+  return ctx.getImage();
+}
+
+/**
  * Генерує м'яко-розмитий силует картки з 4 плитками для фону «Немає з'єднання»
  * (безпечно для ліміту пам'яті 30 МБ у iOS WidgetKit).
  */
@@ -242,14 +363,12 @@ function renderFrostedBackground(isMedium, cachedColorHex) {
   ctx.setFillColor(new Color(BG_COLOR_PRIMARY));
   ctx.fillRect(new Rect(0, 0, w, h));
 
-  // М'який розсіяний ореол статусу зверху зліва
   const dotHex = cachedColorHex || "#10B981";
   for (let r = 22; r >= 6; r -= 4) {
     ctx.setFillColor(new Color(dotHex, 0.06));
     ctx.fillEllipse(new Rect(22 - r, 24 - r, r * 2, r * 2));
   }
 
-  // Силует заголовка
   for (let blur = 6; blur >= 0; blur -= 2) {
     ctx.setFillColor(new Color("#F9FAFB", 0.05));
     const p = new Path();
@@ -258,7 +377,6 @@ function renderFrostedBackground(isMedium, cachedColorHex) {
     ctx.fillPath();
   }
 
-  // Чотири «розмиті» плитки 2x2 під матовим склом
   const pad = 14;
   const gap = 8;
   const topY = 44;
@@ -286,7 +404,6 @@ function renderFrostedBackground(isMedium, cachedColorHex) {
     }
   }
 
-  // Темна матова вуаль поверх силуетів
   ctx.setFillColor(new Color("#0B0F19", 0.58));
   ctx.fillRect(new Rect(0, 0, w, h));
 
@@ -307,7 +424,7 @@ function addMetricTile(parentStack, title, value, isMedium) {
   lbl.textColor = new Color(TEXT_MUTED);
   lbl.lineLimit = 1;
   lbl.minimumScaleFactor = 0.7;
-  lblRow.addSpacer(); // Розтягує обидві плитки рівно 50/50 по ширині на будь-якому iPhone
+  lblRow.addSpacer();
 
   tile.addSpacer(2);
 
@@ -338,11 +455,9 @@ function buildOfflineWidget(data, baseUrl) {
   const iconRow = widget.addStack();
   iconRow.layoutHorizontally();
   iconRow.addSpacer();
-  const sym = SFSymbol.named("wifi.slash");
-  sym.applyFont(Font.semiboldSystemFont(isMedium ? 28 : 24));
-  const iconImg = iconRow.addImage(sym.image);
-  iconImg.imageSize = new Size(isMedium ? 32 : 27, isMedium ? 28 : 24);
-  iconImg.tintColor = new Color("#F87171");
+  const iconImg = iconRow.addImage(renderContinuousWifiOffIcon());
+  const iconDim = isMedium ? 36 : 30;
+  iconImg.imageSize = new Size(iconDim, iconDim);
   iconRow.addSpacer();
 
   widget.addSpacer(6);
@@ -386,7 +501,6 @@ function buildOnlineWidget(data, baseUrl) {
   const statusColorHex = data.color || FALLBACK_OFFLINE_COLOR;
   const statusColor = new Color(statusColorHex);
 
-  // Верхній рядок: тільки чи є світло чи нема + час оновлення
   const topRow = widget.addStack();
   topRow.layoutHorizontally();
   topRow.centerAlignContent();
@@ -424,7 +538,6 @@ function buildOnlineWidget(data, baseUrl) {
   const gridVal = `🔌 ${Number(data.grid_v || 0).toFixed(1)} В`;
   const pvVal = `☀️ ${Math.round(Number(data.pv_w || 0))} Вт`;
 
-  // Рядок 1 плиток: Споживання | Акумулятор
   const row1 = widget.addStack();
   row1.layoutHorizontally();
   addMetricTile(row1, "Споживання", loadVal, isMedium);
@@ -433,7 +546,6 @@ function buildOnlineWidget(data, baseUrl) {
 
   widget.addSpacer(isMedium ? 8 : 6);
 
-  // Рядок 2 плиток: Мережа | Панелі
   const row2 = widget.addStack();
   row2.layoutHorizontally();
   addMetricTile(row2, "Мережа", gridVal, isMedium);

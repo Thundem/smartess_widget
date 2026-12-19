@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/v3_widget_root"
+    android:id="@+id/a0_w_01_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg">
 
     <!-- ШАР 1: Основний контент віджета (коли є інтернет) -->
     <LinearLayout
-        android:id="@+id/v3_normal_content"
+        android:id="@+id/a0_w_02_normal_content"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
@@ -27,7 +27,7 @@
                 android:layout_gravity="center_vertical">
 
                 <ImageView
-                    android:id="@+id/v3_dot_glow"
+                    android:id="@+id/a0_w_03_dot_glow"
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:alpha="0.28"
@@ -35,7 +35,7 @@
                     android:src="@drawable/circle_dot" />
 
                 <ImageView
-                    android:id="@+id/v3_dot_core"
+                    android:id="@+id/a0_w_04_dot_core"
                     android:layout_width="11dp"
                     android:layout_height="11dp"
                     android:layout_gravity="center"
@@ -44,7 +44,7 @@
             </FrameLayout>
 
             <TextView
-                android:id="@+id/v3_status_label"
+                android:id="@+id/a0_w_05_status_label"
                 android:layout_width="0dp"
                 android:layout_height="26dp"
                 android:layout_marginStart="8dp"
@@ -62,7 +62,7 @@
                 android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/v3_stale_badge"
+                android:id="@+id/a0_w_06_stale_badge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="5dp"
@@ -72,7 +72,7 @@
                 android:visibility="gone" />
 
             <TextView
-                android:id="@+id/v3_updated_time"
+                android:id="@+id/a0_w_07_updated_time"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="6dp"
@@ -82,7 +82,7 @@
                 android:textSize="11sp" />
 
             <TextView
-                android:id="@+id/v3_btn_settings"
+                android:id="@+id/a0_w_08_btn_settings"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:paddingStart="4dp"
@@ -128,7 +128,7 @@
                     android:textSize="11sp" />
 
                 <TextView
-                    android:id="@+id/v3_tile_load"
+                    android:id="@+id/a0_w_09_tile_load"
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
                     android:layout_weight="0.58"
@@ -173,7 +173,7 @@
                     android:textSize="11sp" />
 
                 <TextView
-                    android:id="@+id/v3_tile_battery"
+                    android:id="@+id/a0_w_10_tile_battery"
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
                     android:layout_weight="0.58"
@@ -228,7 +228,7 @@
                     android:textSize="11sp" />
 
                 <TextView
-                    android:id="@+id/v3_tile_grid"
+                    android:id="@+id/a0_w_11_tile_grid"
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
                     android:layout_weight="0.58"
@@ -273,7 +273,7 @@
                     android:textSize="11sp" />
 
                 <TextView
-                    android:id="@+id/v3_tile_pv"
+                    android:id="@+id/a0_w_12_tile_pv"
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
                     android:layout_weight="0.58"
@@ -294,13 +294,13 @@
 
     <!-- ШАР 2: Повноекранний розмитий оверлей «Немає з'єднання» (коли немає інтернету) -->
     <FrameLayout
-        android:id="@+id/v3_offline_overlay"
+        android:id="@+id/a0_w_13_offline_overlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:visibility="gone">
 
         <ImageView
-            android:id="@+id/v3_iv_blur_bg"
+            android:id="@+id/a0_w_14_iv_blur_bg"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
@@ -314,14 +314,14 @@
             android:padding="16dp">
 
             <ImageView
-                android:id="@+id/v3_iv_offline_icon"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
+                android:id="@+id/a0_w_15_iv_offline_icon"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
                 android:contentDescription="@null"
                 android:src="@drawable/ic_wifi_off" />
 
             <TextView
-                android:id="@+id/v3_tv_offline_title"
+                android:id="@+id/a0_w_16_tv_offline_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
@@ -334,7 +334,7 @@
                 android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/v3_tv_offline_sub"
+                android:id="@+id/a0_w_17_tv_offline_sub"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
@@ -347,7 +347,7 @@
         </LinearLayout>
 
         <TextView
-            android:id="@+id/v3_btn_offline_settings"
+            android:id="@+id/a0_w_18_btn_offline_settings"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="top|end"

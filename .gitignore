@@ -14,3 +14,4 @@ clients/android_app/local.properties
 *.apk
 *.keystore
 *.jks
+!clients/android_app/app/keystore/smartess-release.p12

@@ -691,8 +691,9 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
 
     <div id="offlineOverlay" class="offline-overlay" onclick="loadStatus(true)">
       <svg width="42" height="42" viewBox="0 0 24 24" fill="none">
-        <path fill="#F9FAFB" fill-opacity="0.9" d="M1 9l2 2c2.88-2.88 6.79-4.08 10.53-3.62l2.19-2.19C11.17 3.84 5.14 4.87 1 9zm20 2l2-2c-1.73-1.73-3.77-2.97-5.97-3.72l-2.16 2.16C17.16 8.11 19.26 9.26 21 11zM5 13l2 2c1.13-1.13 2.56-1.79 4.03-1.96l-2.29-2.29C7.35 11.19 6.07 11.95 5 13zm14 0c-.83-.83-1.79-1.49-2.83-1.95l-2.1 2.1c1.1.3 2.12.9 2.93 1.85l2-2zm-10 4l3 3 3-3c-1.65-1.66-4.34-1.66-6 0z"/>
-        <path fill="#F87171" d="M3.27 2L2 3.27 20.73 22 22 20.73 3.27 2z"/>
+        <path d="M2.72 9.05 A13.6 13.6 0 0 1 21.28 9.05 M5.52 12.05 A9.5 9.5 0 0 1 18.48 12.05 M8.32 15.05 A5.4 5.4 0 0 1 15.68 15.05" stroke="#F9FAFB" stroke-opacity="0.95" stroke-width="2.15" stroke-linecap="round"/>
+        <circle cx="12" cy="19" r="1.55" fill="#F9FAFB" fill-opacity="0.95"/>
+        <path d="M4.2 3.6 L19.8 20.4" stroke="#F87171" stroke-width="2.25" stroke-linecap="round"/>
       </svg>
       <div class="offline-title">Немає з’єднання</div>
       <div class="offline-sub">Немає підключення до інтернету</div>
