@@ -27,33 +27,110 @@ import kotlin.math.min
  */
 object WidgetPageRenderer {
 
+    /** Поточний розмір віджета в dp з урахуванням орієнтації екрана. */
     fun resolveWidgetPortraitDp(context: Context, appWidgetId: Int): Pair<Float, Float> {
         val fallback = 264f to 188f
         if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return fallback
         return try {
+            val isLandscape = context.resources.configuration.orientation ==
+                android.content.res.Configuration.ORIENTATION_LANDSCAPE
             val options = AppWidgetManager.getInstance(context).getAppWidgetOptions(appWidgetId)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 @Suppress("DEPRECATION")
                 val sizes: ArrayList<SizeF>? =
                     options.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES)
                 if (!sizes.isNullOrEmpty()) {
-                    // Обираємо портретну орієнтацію (менша ширина з пари портрет/альбом)
-                    val portrait = sizes.minByOrNull { it.width } ?: sizes[0]
-                    if (portrait.width > 80f && portrait.height > 70f) {
-                        return portrait.width to portrait.height
+                    val cur = if (isLandscape) {
+                        sizes.maxByOrNull { it.width }
+                    } else {
+                        sizes.minByOrNull { it.width }
+                    } ?: sizes[0]
+                    if (cur.width > 80f && cur.height > 70f) {
+                        return cur.width to cur.height
                     }
                 }
             }
-            val minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0).toFloat()
-            val maxH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0).toFloat()
-            if (minW > 80f && maxH > 70f) {
-                minW to maxH
-            } else {
-                fallback
-            }
+            val w = options.getInt(
+                if (isLandscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH
+                else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH,
+                0
+            ).toFloat()
+            val h = options.getInt(
+                if (isLandscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT
+                else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT,
+                0
+            ).toFloat()
+            if (w > 80f && h > 70f) w to h else fallback
         } catch (_: Exception) {
             fallback
         }
+    }
+
+    /** Якщо віджет достатньо високий — обидві сторінки вміщуються разом (без свайпу та точок). */
+    /** 0 — пейджер, 1 — сторінки одна під одною (високий віджет), 2 — поруч зліва/справа (широкий). */
+    fun combinedLayoutMode(context: Context, appWidgetId: Int): Int {
+        val (wDp, hDp) = resolveWidgetPortraitDp(context, appWidgetId)
+        return when {
+            hDp >= 230f && hDp / wDp >= 1.2f -> 1
+            wDp >= 290f && hDp >= 100f && wDp / hDp >= 1.7f -> 2
+            else -> 0
+        }
+    }
+
+    fun shouldUseCombinedLayout(context: Context, appWidgetId: Int): Boolean =
+        combinedLayoutMode(context, appWidgetId) != 0
+
+    fun renderCombinedBitmap(
+        context: Context,
+        appWidgetId: Int,
+        data: InverterStatus,
+        loeGroup: String,
+        isRefreshing: Boolean = false
+    ): Bitmap {
+        val (wDp, hDp) = resolveWidgetPortraitDp(context, appWidgetId)
+        val rawDensity = context.resources.displayMetrics.density
+        val s = min(rawDensity, 540f / max(160f, wDp))
+        val w = max(200, (wDp * s).toInt())
+        val horizontal = combinedLayoutMode(context, appWidgetId) == 2
+        val h = max(if (horizontal) 120 else 280, (hDp * s).toInt())
+
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val sep = Paint(Paint.ANTI_ALIAS_FLAG)
+        sep.color = Color.argb(40, 255, 255, 255)
+
+        if (horizontal) {
+            val halfW = w / 2f
+            canvas.save()
+            canvas.clipRect(0f, 0f, halfW, h.toFloat())
+            drawInverterPage(canvas, halfW, h.toFloat(), s, data, showDots = false, isRefreshing = isRefreshing)
+            canvas.restore()
+
+            canvas.save()
+            canvas.translate(halfW, 0f)
+            canvas.clipRect(0f, 0f, w - halfW, h.toFloat())
+            drawOutagePage(canvas, w - halfW, h.toFloat(), s, data.outages, loeGroup, showDots = false)
+            canvas.restore()
+
+            canvas.drawRect(halfW - 0.5f * s, 16f * s, halfW + 0.5f * s, h - 16f * s, sep)
+            return bmp
+        }
+
+        val half = h / 2f
+
+        canvas.save()
+        canvas.clipRect(0f, 0f, w.toFloat(), half)
+        drawInverterPage(canvas, w.toFloat(), half, s, data, showDots = false, isRefreshing = isRefreshing)
+        canvas.restore()
+
+        canvas.save()
+        canvas.translate(0f, half)
+        canvas.clipRect(0f, 0f, w.toFloat(), h - half)
+        drawOutagePage(canvas, w.toFloat(), h - half, s, data.outages, loeGroup, showDots = false)
+        canvas.restore()
+
+        canvas.drawRect(16f * s, half - 0.5f * s, w - 16f * s, half + 0.5f * s, sep)
+        return bmp
     }
 
     fun renderPageBitmap(
@@ -213,7 +290,8 @@ object WidgetPageRenderer {
         h: Float,
         s: Float,
         schedule: OutageSchedule?,
-        fallbackGroup: String
+        fallbackGroup: String,
+        showDots: Boolean = true
     ) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
@@ -222,7 +300,7 @@ object WidgetPageRenderer {
         val dense = slots.size > 2
 
         val padL = 16f * s
-        val padR = 23f * s
+        val padR = (if (showDots) 23f else 16f) * s
         val padT = (if (dense) 12f else 15f) * s
         val padB = (if (dense) 13f else 19f) * s
         val contentW = w - padL - padR
@@ -315,7 +393,7 @@ object WidgetPageRenderer {
             val subW = tp.measureText(subFit)
             canvas.drawText(subFit, cx - subW / 2f, cy + 27f * s, tp)
 
-            drawPageDots(canvas, w, h, s, activeIndex = 1)
+            if (showDots) drawPageDots(canvas, w, h, s, activeIndex = 1)
             return
         }
 
@@ -496,6 +574,6 @@ object WidgetPageRenderer {
             )
         }
 
-        drawPageDots(canvas, w, h, s, activeIndex = 1)
+        if (showDots) drawPageDots(canvas, w, h, s, activeIndex = 1)
     }
 }

@@ -638,14 +638,16 @@ function buildOfflineWidget(data, conn) {
   return widget;
 }
 
-function buildInverterPageWidget(data, conn, showDots) {
-  const isMedium = config.widgetFamily === "medium";
-  const widget = new ListWidget();
-  widget.backgroundColor = new Color(BG_COLOR_PRIMARY);
-  widget.setPadding(12, 13, 12, showDots ? 9 : 13);
+function buildInverterPageWidget(data, conn, showDots, host, compact) {
+  const isMedium = config.widgetFamily !== "small" && !compact;
+  const widget = host || new ListWidget();
+  if (!host) {
+    widget.backgroundColor = new Color(BG_COLOR_PRIMARY);
+    widget.setPadding(12, 13, 12, showDots ? 9 : 13);
 
-  widget.refreshAfterDate = new Date(Date.now() + REFRESH_ONLINE_MINUTES * 60 * 1000);
-  configureTapAction(widget, conn, false);
+    widget.refreshAfterDate = new Date(Date.now() + REFRESH_ONLINE_MINUTES * 60 * 1000);
+    configureTapAction(widget, conn, false);
+  }
 
   const outer = widget.addStack();
   outer.layoutHorizontally();
@@ -713,18 +715,20 @@ function buildInverterPageWidget(data, conn, showDots) {
   return widget;
 }
 
-function buildOutagePageWidget(data, conn, showDots) {
-  const isMedium = config.widgetFamily === "medium";
+function buildOutagePageWidget(data, conn, showDots, host, compact) {
+  const isMedium = config.widgetFamily !== "small" && !compact;
   const outages = data.outages || {};
   const intervals = Array.isArray(outages.intervals) ? outages.intervals : [];
   const dense = intervals.length > 2;
 
-  const widget = new ListWidget();
-  widget.backgroundColor = new Color(BG_COLOR_PRIMARY);
-  widget.setPadding(dense ? 10 : 13, 14, dense ? 11 : 16, showDots ? 9 : 14);
+  const widget = host || new ListWidget();
+  if (!host) {
+    widget.backgroundColor = new Color(BG_COLOR_PRIMARY);
+    widget.setPadding(dense ? 10 : 13, 14, dense ? 11 : 16, showDots ? 9 : 14);
 
-  widget.refreshAfterDate = new Date(Date.now() + REFRESH_ONLINE_MINUTES * 60 * 1000);
-  configureTapAction(widget, conn, false);
+    widget.refreshAfterDate = new Date(Date.now() + REFRESH_ONLINE_MINUTES * 60 * 1000);
+    configureTapAction(widget, conn, false);
+  }
 
   const outer = widget.addStack();
   outer.layoutHorizontally();
@@ -852,6 +856,41 @@ function buildOutagePageWidget(data, conn, showDots) {
   return widget;
 }
 
+function buildCombinedWidget(data, conn) {
+  // Large: інвертор зверху, відключення знизу. Medium: інвертор зліва, відключення справа.
+  // Без перемикання та без точок.
+  const horizontal = config.widgetFamily === "medium";
+  const widget = new ListWidget();
+  widget.backgroundColor = new Color(BG_COLOR_PRIMARY);
+  widget.setPadding(12, 13, 12, 13);
+  widget.refreshAfterDate = new Date(Date.now() + REFRESH_ONLINE_MINUTES * 60 * 1000);
+  configureTapAction(widget, conn, false);
+
+  if (horizontal) {
+    const row = widget.addStack();
+    row.layoutHorizontally();
+    const left = row.addStack();
+    left.layoutVertically();
+    buildInverterPageWidget(data, conn, false, left, true);
+    row.addSpacer(12);
+    const right = row.addStack();
+    right.layoutVertically();
+    buildOutagePageWidget(data, conn, false, right, true);
+    return widget;
+  }
+
+  const top = widget.addStack();
+  top.layoutVertically();
+  buildInverterPageWidget(data, conn, false, top);
+
+  widget.addSpacer();
+
+  const bottom = widget.addStack();
+  bottom.layoutVertically();
+  buildOutagePageWidget(data, conn, false, bottom);
+  return widget;
+}
+
 function resolveActivePage(conn) {
   if (!conn.loeGroup) return 0;
   if (conn.forcedPage !== null) return conn.forcedPage;
@@ -890,11 +929,13 @@ async function main() {
     widget = buildOfflineWidget(statusData, conn);
   } else {
     const showDots = Boolean(conn.loeGroup) && conn.forcedPage === null;
+    const combined = showDots && (config.widgetFamily === "large" || config.widgetFamily === "medium");
     const activePage = resolveActivePage(conn);
-    widget =
-      activePage === 1 && conn.loeGroup
-        ? buildOutagePageWidget(statusData, conn, showDots)
-        : buildInverterPageWidget(statusData, conn, showDots);
+    widget = combined
+      ? buildCombinedWidget(statusData, conn)
+      : activePage === 1 && conn.loeGroup
+        ? buildOutagePageWidget(statusData, conn, showDots && !combined)
+        : buildInverterPageWidget(statusData, conn, showDots && !combined);
   }
 
   if (config.runsInWidget) {

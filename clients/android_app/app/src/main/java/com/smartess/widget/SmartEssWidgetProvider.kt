@@ -46,8 +46,14 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         newOptions: Bundle
     ) {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
-        // Перераховуємо співвідношення сторін Canvas-сторінок при зміні розміру віджета
-        appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.a0_w_19_pager_list)
+        // Віджет змінили в розмірі: перемальовуємо його під новий розмір (пейджер або обидві сторінки разом)
+        scheduler.execute {
+            val data = latestRenderedStatus ?: StatusRepository.loadCachedStatus(context, markStale = false)
+            if (data != null) {
+                renderStatusToWidgets(context, data)
+            }
+            appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.a0_w_19_pager_list)
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -327,6 +333,22 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                     views.setTextViewText(R.id.a0_w_17_tv_offline_sub, "Немає підключення до інтернету")
                     views.setOnClickPendingIntent(R.id.a0_w_01_root, refreshPi)
                     views.setOnClickPendingIntent(R.id.a0_w_18_btn_offline_settings, settingsPi)
+                    manager.updateAppWidget(widgetId, views)
+                } else if (hasLoeGroup && WidgetPageRenderer.shouldUseCombinedLayout(context, widgetId)) {
+                    // Високий віджет: обидві сторінки разом, без свайпу та без точок
+                    views.setViewVisibility(R.id.a0_w_13_offline_overlay, View.GONE)
+                    views.setViewVisibility(R.id.a0_w_02_normal_content, View.GONE)
+                    views.setViewVisibility(R.id.a0_w_19_pager_list, View.GONE)
+                    views.setViewVisibility(R.id.a0_w_20_combined_img, View.VISIBLE)
+                    views.setViewVisibility(R.id.a0_w_21_combined_settings, View.VISIBLE)
+                    views.setImageViewBitmap(
+                        R.id.a0_w_20_combined_img,
+                        WidgetPageRenderer.renderCombinedBitmap(
+                            context, widgetId, data, cfg.loeGroup, isRefreshingOverlayActive
+                        )
+                    )
+                    views.setOnClickPendingIntent(R.id.a0_w_01_root, refreshPi)
+                    views.setOnClickPendingIntent(R.id.a0_w_21_combined_settings, settingsPi)
                     manager.updateAppWidget(widgetId, views)
                 } else if (hasLoeGroup) {
                     // Двосторінковий режим із вертикальним свайпом (Сторінка 1: Інвертор, Сторінка 2: Відключення ЛОЕ)

@@ -304,6 +304,22 @@
         android:scrollbars="none"
         android:visibility="gone" />
 
+    <!-- ШАР 1В: обидві сторінки на одному високому віджеті (без свайпу і без точок) -->
+    <ImageView
+        android:id="@+id/a0_w_20_combined_img"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="fitXY"
+        android:visibility="gone" />
+
+    <FrameLayout
+        android:id="@+id/a0_w_21_combined_settings"
+        android:layout_width="44dp"
+        android:layout_height="40dp"
+        android:layout_gravity="top|end"
+        android:visibility="gone" />
+
     <!-- ШАР 2: Повноекранний розмитий оверлей «Немає з'єднання» (коли немає інтернету) -->
     <FrameLayout
         android:id="@+id/a0_w_13_offline_overlay"
