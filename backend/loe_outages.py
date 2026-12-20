@@ -340,6 +340,7 @@ class LoeOutageService:
         self._lock = asyncio.Lock()
         self._cached_payload: Any = None
         self._fetched_at_mono: Optional[float] = None
+        self._fetched_time_str: str = ""
         try:
             self.tz = ZoneInfo(tz_name)
         except Exception:
@@ -350,7 +351,7 @@ class LoeOutageService:
             return False
         age = time.monotonic() - self._fetched_at_mono
         if force_refresh:
-            return age < 20.0
+            return age < 5.0
         return age < self.cache_ttl_seconds
 
     async def _fetch_raw_payload(self) -> Any:
@@ -394,6 +395,7 @@ class LoeOutageService:
                         payload = await self._fetch_raw_payload()
                         self._cached_payload = payload
                         self._fetched_at_mono = time.monotonic()
+                        self._fetched_time_str = datetime.now(tz=self.tz).strftime("%H:%M")
                     except Exception as exc:
                         logger.warning("Failed to fetch LOE outage schedule: %s", exc)
                         payload = self._cached_payload
@@ -401,5 +403,13 @@ class LoeOutageService:
         if payload is None:
             return None
 
-        parsed = parse_loe_payload_for_group(payload, norm_group, tz=self.tz)
-        return parsed.to_dict() if parsed else None
+        now_local = datetime.now(tz=self.tz)
+        parsed = parse_loe_payload_for_group(payload, norm_group, now=now_local, tz=self.tz)
+        if not parsed:
+            return None
+        out = parsed.to_dict()
+        checked_str = self._fetched_time_str or now_local.strftime("%H:%M")
+        out["loe_published_time"] = parsed.updated_time
+        out["checked_time"] = checked_str
+        out["updated_time"] = checked_str
+        return out

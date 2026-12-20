@@ -164,7 +164,7 @@ object StatusRepository {
             .apply()
     }
 
-    private fun parseOutagesObject(outObj: JSONObject?): OutageSchedule? {
+    private fun parseOutagesObject(outObj: JSONObject?, fallbackSyncTime: String): OutageSchedule? {
         if (outObj == null) return null
         val arr: JSONArray? = outObj.optJSONArray("intervals")
         val slots = mutableListOf<OutageSlot>()
@@ -183,10 +183,13 @@ object StatusRepository {
                 )
             }
         }
+        val checked = outObj.optString("checked_time", "").takeIf { it.isNotEmpty() }
+            ?: fallbackSyncTime.takeIf { it.isNotEmpty() && it != "--:--" }
+            ?: outObj.optString("updated_time", "")
         return OutageSchedule(
             group = outObj.optString("group", ""),
             date = outObj.optString("date", ""),
-            updatedTime = outObj.optString("updated_time", ""),
+            updatedTime = checked,
             hasOutages = outObj.optBoolean("has_outages", slots.isNotEmpty()),
             totalHoursText = outObj.optString("total_hours_text", "0 год"),
             intervals = slots
@@ -202,6 +205,8 @@ object StatusRepository {
             null
         }
         val outObj = if (!obj.isNull("outages")) obj.optJSONObject("outages") else null
+        val updShort = obj.optString("updated_time_short", "--:--")
+        val syncClock = obj.optString("_client_sync_hhmm", "").takeIf { it.isNotEmpty() } ?: updShort
         return InverterStatus(
             status = obj.optString("status", "OFFLINE"),
             label = obj.optString("label", "Невідомо"),
@@ -212,9 +217,9 @@ object StatusRepository {
             batV = obj.optDouble("bat_v", 0.0),
             batSoc = socValue,
             isStale = obj.optBoolean("is_stale", false),
-            updatedTimeShort = obj.optString("updated_time_short", "--:--"),
+            updatedTimeShort = updShort,
             isNetworkDisconnected = false,
-            outages = parseOutagesObject(outObj)
+            outages = parseOutagesObject(outObj, syncClock)
         )
     }
 
@@ -303,8 +308,14 @@ object StatusRepository {
                 it.readText()
             }
 
-            val status = parseJson(body)
-            saveCachedJson(context, body)
+            val stampedJson = try {
+                val nowHhmm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+                JSONObject(body).put("_client_sync_hhmm", nowHhmm).toString()
+            } catch (_: Exception) {
+                body
+            }
+            val status = parseJson(stampedJson)
+            saveCachedJson(context, stampedJson)
             status
         } catch (_: Exception) {
             buildNetworkOfflineStatus(context)

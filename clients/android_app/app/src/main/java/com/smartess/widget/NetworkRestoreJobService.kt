@@ -12,8 +12,9 @@ import android.os.Build
 import java.util.concurrent.Executors
 
 /**
- * Системний JobService, який будить віджет автоматично (навіть якщо лаунчер/MIUI вивантажив
- * процес додатка з пам'яті), щойно Android підтверджує появу реального доступу до інтернету.
+ * Системний JobService, який:
+ * 1) Автоматично будить віджет при відновленні інтернету (NET_CAPABILITY_VALIDATED);
+ * 2) Виконує регулярне фонове оновлення кожні 5 хвилин (через ланцюжок one-shot JobInfo + AlarmManager).
  */
 class NetworkRestoreJobService : JobService() {
 
@@ -25,7 +26,6 @@ class NetworkRestoreJobService : JobService() {
             try {
                 var status = StatusRepository.fetchStatus(appCtx, forceRefresh = false)
                 if (status.isNetworkDisconnected) {
-                    // Короткий повтор на випадок, якщо DNS або роутер щойно піднялися після Wi-Fi
                     try {
                         Thread.sleep(2500L)
                     } catch (_: InterruptedException) {
@@ -36,9 +36,9 @@ class NetworkRestoreJobService : JobService() {
                 SmartEssWidgetProvider.renderStatusToWidgets(appCtx, status)
 
                 if (status.isNetworkDisconnected) {
-                    // Якщо Wi-Fi підключився до роутера, але провайдер ще не дав інтернет —
-                    // плануємо наступну автоперевірку із затримкою 15 с
                     scheduleWhenOnline(appCtx, minLatencyMs = 15_000L)
+                } else {
+                    scheduleFiveMinuteSync(appCtx)
                 }
             } finally {
                 if (params != null) {
@@ -50,13 +50,15 @@ class NetworkRestoreJobService : JobService() {
     }
 
     override fun onStopJob(params: JobParameters?): Boolean {
-        // Якщо система перервала задачу до завершення — просимо перезапустити
         return true
     }
 
     companion object {
         private const val JOB_ID_WAIT_FOR_INTERNET = 4101
         private const val JOB_ID_PERIODIC_REFRESH = 4102
+        private const val JOB_ID_FIVE_MIN_SYNC = 4103
+        const val FIVE_MINUTES_MS = 5 * 60 * 1000L
+
         private val jobExecutor = Executors.newSingleThreadExecutor()
 
         fun scheduleWhenOnline(context: Context, minLatencyMs: Long = 0L) {
@@ -69,7 +71,6 @@ class NetworkRestoreJobService : JobService() {
                 val builder = JobInfo.Builder(JOB_ID_WAIT_FOR_INTERNET, component)
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    // Чекаємо саме перевіреного зовнішнього інтернету (NET_CAPABILITY_VALIDATED)
                     val netRequest = NetworkRequest.Builder()
                         .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                         .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
@@ -97,7 +98,28 @@ class NetworkRestoreJobService : JobService() {
             }
         }
 
+        /**
+         * Планує наступне оновлення рівно через 5 хвилин (one-shot JobInfo не має 15-хвилинного ліміту setPeriodic).
+         */
+        fun scheduleFiveMinuteSync(context: Context) {
+            try {
+                if (SmartEssWidgetProvider.getActiveWidgetIds(context).isEmpty()) return
+                val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
+                    ?: return
+                val component = ComponentName(context, NetworkRestoreJobService::class.java)
+                val fiveMinJob = JobInfo.Builder(JOB_ID_FIVE_MIN_SYNC, component)
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setMinimumLatency(FIVE_MINUTES_MS)
+                    .setOverrideDeadline(FIVE_MINUTES_MS + 60_000L)
+                    .build()
+                scheduler.schedule(fiveMinJob)
+            } catch (_: Exception) {
+            }
+        }
+
         fun ensurePeriodicSyncScheduled(context: Context) {
+            scheduleFiveMinuteSync(context)
+            SmartEssWidgetProvider.scheduleFiveMinuteAlarm(context)
             try {
                 val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
                     ?: return
@@ -107,7 +129,7 @@ class NetworkRestoreJobService : JobService() {
                 val component = ComponentName(context, NetworkRestoreJobService::class.java)
                 val periodicJob = JobInfo.Builder(JOB_ID_PERIODIC_REFRESH, component)
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                    .setPeriodic(15 * 60 * 1000L) // Мінімальний інтервал JobScheduler в Android (15 хв)
+                    .setPeriodic(15 * 60 * 1000L) // Резервний страхувальний інтервал після перезавантаження
                     .setPersisted(true)
                     .build()
                 scheduler.schedule(periodicJob)

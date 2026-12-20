@@ -70,7 +70,9 @@ class WidgetPagerRemoteViewsService : RemoteViewsService() {
 
             views.setOnClickFillInIntent(
                 R.id.page_hotspot_refresh,
-                Intent().putExtra(SmartEssWidgetProvider.EXTRA_CLICK_TARGET, "refresh")
+                Intent()
+                    .putExtra(SmartEssWidgetProvider.EXTRA_CLICK_TARGET, "refresh")
+                    .putExtra(SmartEssWidgetProvider.EXTRA_ACTIVE_PAGE, position)
             )
             views.setOnClickFillInIntent(
                 R.id.page_hotspot_settings,
@@ -81,7 +83,6 @@ class WidgetPagerRemoteViewsService : RemoteViewsService() {
                 Intent()
                     .putExtra(SmartEssWidgetProvider.EXTRA_CLICK_TARGET, "flip")
                     .putExtra(SmartEssWidgetProvider.EXTRA_NEXT_PAGE, if (position == 0) 1 else 0)
-                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
             )
             return views
         }

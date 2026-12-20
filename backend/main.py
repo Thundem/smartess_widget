@@ -1107,7 +1107,7 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
       }
     }
 
-    function renderLoeSchedule(outages, fallbackGroup) {
+    function renderLoeSchedule(outages, fallbackGroup, syncTimeShort) {
       const el = document.getElementById('loePage');
       const grp = (outages && outages.group) || fallbackGroup;
       if (!grp) { el.innerHTML = ''; return; }
@@ -1115,7 +1115,7 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
       const intervals = (outages && Array.isArray(outages.intervals)) ? outages.intervals : [];
       el.classList.toggle('dense', intervals.length > 2);
 
-      const upd = (outages && outages.updated_time) ? outages.updated_time : '';
+      const upd = (outages && (outages.checked_time || outages.updated_time)) || syncTimeShort || '';
       const hdr = `
         <div class="top-row">
           <div style="display:flex; align-items:center; gap:7px;">
@@ -1206,7 +1206,7 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
         document.getElementById('grid').textContent = `🔌 ${d.grid_v} В`;
         document.getElementById('updated').textContent = `Оновлено о ${d.updated_time_short}`;
 
-        if (g) renderLoeSchedule(d.outages, g);
+        if (g) renderLoeSchedule(d.outages, g, d.updated_time_short);
         if (d.label === 'Вкажіть логін') toggleAuth(true);
       } catch (e) {
         document.getElementById('offlineOverlay').classList.add('active');
@@ -1231,6 +1231,11 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
       if (!down) return;
       down = false;
       track.classList.remove('dragging');
+      if (Math.abs(delta) < 5) {
+        applySlide(0);
+        loadStatus(true);
+        return;
+      }
       if (delta < -35 && activePage < 1) activePage = 1;
       else if (delta > 35 && activePage > 0) activePage = 0;
       applySlide(0);
@@ -1248,6 +1253,7 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
 
     updateViewportSwipeState();
     loadStatus(false);
+    setInterval(() => loadStatus(false), 5 * 60 * 1000);
   </script>
 </body>
 </html>

@@ -26,7 +26,7 @@ const PREFILLED_LOE_GROUP = ""; // Напр. "2.1" або "" (якщо граф�
 
 const GITHUB_RAW_SCRIPT_URL =
   "https://raw.githubusercontent.com/Thundem/smartess_widget/main/clients/ios_scriptable.js";
-const SCRIPT_VERSION = "1.7.0";
+const SCRIPT_VERSION = "1.8.0";
 
 const REQUEST_TIMEOUT_SECONDS = 12;
 const REFRESH_ONLINE_MINUTES = 5;
@@ -323,7 +323,11 @@ async function fetchStatus(conn, forceRefresh = false) {
   try {
     const data = await req.loadJSON();
     if (data && typeof data.status === "string") {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, "0");
+      const mm = String(now.getMinutes()).padStart(2, "0");
       data.network_disconnected = false;
+      data._client_sync_hhmm = `${hh}:${mm}`;
       saveLocalCache(conn, data);
       return data;
     }
@@ -356,15 +360,10 @@ function formatBatteryMetric(data) {
  *    тоді сам iPhone дає плавний свайп вгору/вниз із системними точками справа!
  * 2) Або перемикання сторінок тапом по одному віджету (через URL-схему flip=1).
  */
-function configureTapAction(widget, conn, isOffline) {
+function configureTapAction(widget) {
+  // Тап по основній області віджета оновлює дані і ЗАЛИШАЄТЬСЯ на поточній сторінці (не перекидає на 1-шу)
   const scriptName = encodeURIComponent(Script.name());
-  if (isOffline) {
-    widget.url = `scriptable:///run/${scriptName}?refresh=1`;
-  } else if (conn.loeGroup && conn.forcedPage === null) {
-    widget.url = `scriptable:///run/${scriptName}?flip=1`;
-  } else {
-    widget.url = conn.baseUrl;
-  }
+  widget.url = `scriptable:///run/${scriptName}?refresh=1`;
 }
 
 function renderContinuousWifiOffIcon() {
@@ -544,13 +543,14 @@ function renderFrostedBackground(isMedium, cachedColorHex) {
 }
 
 function addPageDotsColumn(outerRow, activePage) {
-  // Однакова ширина та позиція колонки на обох сторінках: активна точка відрізняється лише кольором
-  // (розмір однаковий), тож при перемиканні точки не «стрибають».
-  outerRow.addSpacer(6);
+  // Однакова ширина та позиція колонки на обох сторінках; тап по точках перемикає сторінку
+  const scriptName = encodeURIComponent(Script.name());
+  outerRow.addSpacer(4);
   const dotsCol = outerRow.addStack();
   dotsCol.layoutVertically();
   dotsCol.centerAlignContent();
-  dotsCol.size = new Size(8, 0);
+  dotsCol.size = new Size(14, 0);
+  dotsCol.url = `scriptable:///run/${scriptName}?flip=1`;
   dotsCol.addSpacer();
 
   for (let i = 0; i < 2; i++) {
@@ -759,8 +759,14 @@ function buildOutagePageWidget(data, conn, showDots, host, compact) {
   brandTxt.minimumScaleFactor = 0.7;
 
   hdr.addSpacer();
-  if (outages.updated_time) {
-    const updTxt = hdr.addText(outages.updated_time);
+  const syncTime =
+    outages.checked_time ||
+    data._client_sync_hhmm ||
+    outages.updated_time ||
+    data.updated_time_short ||
+    "";
+  if (syncTime && syncTime !== "--:--") {
+    const updTxt = hdr.addText(syncTime);
     updTxt.font = Font.mediumSystemFont(isMedium ? 10 : 9);
     updTxt.textColor = new Color("#6B7280");
   }
@@ -857,37 +863,51 @@ function buildOutagePageWidget(data, conn, showDots, host, compact) {
 }
 
 function buildCombinedWidget(data, conn) {
-  // Large: інвертор зверху, відключення знизу. Medium: інвертор зліва, відключення справа.
-  // Без перемикання та без точок.
-  const horizontal = config.widgetFamily === "medium";
+  // Medium (4x2) / ExtraLarge (8x4): інвертор зліва, відключення справа.
+  // Large (4x4): інвертор зверху, відключення знизу. Без перемикання та без точок.
+  const fam = config.widgetFamily;
+  const horizontal = fam === "medium" || fam === "extraLarge";
+  const compactHalf = fam === "medium";
   const widget = new ListWidget();
   widget.backgroundColor = new Color(BG_COLOR_PRIMARY);
   widget.setPadding(12, 13, 12, 13);
   widget.refreshAfterDate = new Date(Date.now() + REFRESH_ONLINE_MINUTES * 60 * 1000);
-  configureTapAction(widget, conn, false);
+  configureTapAction(widget);
 
   if (horizontal) {
     const row = widget.addStack();
     row.layoutHorizontally();
     const left = row.addStack();
     left.layoutVertically();
-    buildInverterPageWidget(data, conn, false, left, true);
-    row.addSpacer(12);
+    buildInverterPageWidget(data, conn, false, left, compactHalf);
+
+    row.addSpacer(6);
+    const vSep = row.addStack();
+    vSep.size = new Size(1, 0);
+    vSep.backgroundColor = new Color("#FFFFFF", 0.16);
+    row.addSpacer(6);
+
     const right = row.addStack();
     right.layoutVertically();
-    buildOutagePageWidget(data, conn, false, right, true);
+    buildOutagePageWidget(data, conn, false, right, compactHalf);
     return widget;
   }
 
   const top = widget.addStack();
   top.layoutVertically();
-  buildInverterPageWidget(data, conn, false, top);
+  buildInverterPageWidget(data, conn, false, top, false);
 
-  widget.addSpacer();
+  widget.addSpacer(8);
+  const hSep = widget.addStack();
+  hSep.layoutHorizontally();
+  hSep.size = new Size(0, 1);
+  hSep.backgroundColor = new Color("#FFFFFF", 0.16);
+  hSep.addSpacer();
+  widget.addSpacer(8);
 
   const bottom = widget.addStack();
   bottom.layoutVertically();
-  buildOutagePageWidget(data, conn, false, bottom);
+  buildOutagePageWidget(data, conn, false, bottom, false);
   return widget;
 }
 
@@ -929,7 +949,9 @@ async function main() {
     widget = buildOfflineWidget(statusData, conn);
   } else {
     const showDots = Boolean(conn.loeGroup) && conn.forcedPage === null;
-    const combined = showDots && (config.widgetFamily === "large" || config.widgetFamily === "medium");
+    const fam = config.widgetFamily;
+    const combined =
+      showDots && (fam === "medium" || fam === "large" || fam === "extraLarge");
     const activePage = resolveActivePage(conn);
     widget = combined
       ? buildCombinedWidget(statusData, conn)

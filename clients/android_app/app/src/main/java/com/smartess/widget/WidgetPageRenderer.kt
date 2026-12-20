@@ -2,6 +2,7 @@ package com.smartess.widget
 
 import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -22,57 +23,87 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Високочіткий Canvas-рендерер обох сторінок віджета (Сторінка 1: Інвертор, Сторінка 2: Відключення ЛОЕ)
- * точно під поточний розмір комірки віджета, щоб вертикальний свайп ListView перемикав сторінки 1-в-1.
+ * Високочіткий Canvas-рендерер сторінок віджета (Сторінка 1: Інвертор, Сторінка 2: Відключення ЛОЕ)
+ * із точною адаптацією під реальний розмір віджета (пейджер або 2 сторінки разом: зверху/знизу чи зліва/справа).
  */
 object WidgetPageRenderer {
 
-    /** Поточний розмір віджета в dp з урахуванням орієнтації екрана. */
-    fun resolveWidgetPortraitDp(context: Context, appWidgetId: Int): Pair<Float, Float> {
+    /**
+     * Точний поточний розмір віджета в dp з урахуванням орієнтації екрана та особливості Xiaomi MIUI/HyperOS,
+     * де OPTION_APPWIDGET_SIZES інколи містить (minW, minH) і (maxW, maxH) замість портрет/альбом пар.
+     */
+    fun resolveWidgetCurrentDp(context: Context, appWidgetId: Int): Pair<Float, Float> {
         val fallback = 264f to 188f
         if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return fallback
         return try {
             val isLandscape = context.resources.configuration.orientation ==
-                android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                Configuration.ORIENTATION_LANDSCAPE
             val options = AppWidgetManager.getInstance(context).getAppWidgetOptions(appWidgetId)
+
+            val minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0).toFloat()
+            val maxW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0).toFloat()
+            val minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0).toFloat()
+            val maxH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0).toFloat()
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 @Suppress("DEPRECATION")
                 val sizes: ArrayList<SizeF>? =
                     options.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES)
                 if (!sizes.isNullOrEmpty()) {
-                    val cur = if (isLandscape) {
-                        sizes.maxByOrNull { it.width }
+                    if (sizes.size == 1) {
+                        val only = sizes[0]
+                        if (only.width > 70f && only.height > 60f) {
+                            return only.width to only.height
+                        }
                     } else {
-                        sizes.minByOrNull { it.width }
-                    } ?: sizes[0]
-                    if (cur.width > 80f && cur.height > 70f) {
-                        return cur.width to cur.height
+                        val narrow = sizes.minByOrNull { it.width } ?: sizes[0]
+                        val wide = sizes.maxByOrNull { it.width } ?: sizes[sizes.lastIndex]
+                        // У справжній парі (portrait, landscape) портретна ширина менша, а висота більша.
+                        // Якщо ж у narrow і ширина, і висота менші за wide — лаунчер передав (min, max) межі.
+                        val isTrueOrientationPair = narrow.height >= wide.height
+                        val resolvedW: Float
+                        val resolvedH: Float
+                        if (isTrueOrientationPair) {
+                            val chosen = if (isLandscape) wide else narrow
+                            resolvedW = chosen.width
+                            resolvedH = chosen.height
+                        } else {
+                            resolvedW = if (isLandscape) wide.width else narrow.width
+                            resolvedH = if (isLandscape) narrow.height else wide.height
+                        }
+                        if (resolvedW > 70f && resolvedH > 60f) {
+                            return resolvedW to resolvedH
+                        }
                     }
                 }
             }
-            val w = options.getInt(
-                if (isLandscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH
-                else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH,
-                0
-            ).toFloat()
-            val h = options.getInt(
-                if (isLandscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT
-                else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT,
-                0
-            ).toFloat()
-            if (w > 80f && h > 70f) w to h else fallback
+
+            val w = if (isLandscape) maxW else minW
+            val h = if (isLandscape) minH else maxH
+            if (w > 70f && h > 60f) w to h else fallback
         } catch (_: Exception) {
             fallback
         }
     }
 
-    /** Якщо віджет достатньо високий — обидві сторінки вміщуються разом (без свайпу та точок). */
-    /** 0 — пейджер, 1 — сторінки одна під одною (високий віджет), 2 — поруч зліва/справа (широкий). */
+    /**
+     * 0 — односторінковий пейджер зі свайпом та точками (2x1, 2x2, 3x1, 3x2);
+     * 1 — дві сторінки зверху і знизу (висота >= 3 рядків: 2x3, 3x3, 4x3+);
+     * 2 — дві сторінки зліва і справа (ширина > 3 колонок, тобто 4x1, 4x2+).
+     */
     fun combinedLayoutMode(context: Context, appWidgetId: Int): Int {
-        val (wDp, hDp) = resolveWidgetPortraitDp(context, appWidgetId)
+        val (wDp, hDp) = resolveWidgetCurrentDp(context, appWidgetId)
+        val screenW = context.resources.configuration.screenWidthDp
+            .takeIf { it > 200 }?.toFloat() ?: 392f
+
+        // Більше 3 колонок (4+ колонок на стандартній 4- або 5-колонковій сітці)
+        val isMoreThanThreeCols = wDp >= max(298f, screenW * 0.76f)
+        // Висота від 3 рядків робочого столу (2 рядки *x2 мають ~185..240 dp, 3 рядки *x3 — ~285..360 dp)
+        val isThreeOrMoreRows = hDp >= 275f
+
         return when {
-            hDp >= 230f && hDp / wDp >= 1.2f -> 1
-            wDp >= 290f && hDp >= 100f && wDp / hDp >= 1.7f -> 2
+            isThreeOrMoreRows && (!isMoreThanThreeCols || hDp >= wDp * 0.82f) -> 1
+            isMoreThanThreeCols -> 2
             else -> 0
         }
     }
@@ -87,49 +118,106 @@ object WidgetPageRenderer {
         loeGroup: String,
         isRefreshing: Boolean = false
     ): Bitmap {
-        val (wDp, hDp) = resolveWidgetPortraitDp(context, appWidgetId)
+        val (wDp, hDp) = resolveWidgetCurrentDp(context, appWidgetId)
         val rawDensity = context.resources.displayMetrics.density
-        val s = min(rawDensity, 540f / max(160f, wDp))
-        val w = max(200, (wDp * s).toInt())
+        val s = min(rawDensity, 580f / max(160f, wDp))
         val horizontal = combinedLayoutMode(context, appWidgetId) == 2
-        val h = max(if (horizontal) 120 else 280, (hDp * s).toInt())
+        val w = max(200, (wDp * s).toInt())
+        val h = max(if (horizontal) 96 else 260, (hDp * s).toInt())
 
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        val sep = Paint(Paint.ANTI_ALIAS_FLAG)
-        sep.color = Color.argb(40, 255, 255, 255)
+
+        // Суцільний непрозорий заокруглений фон картки, щоб при ресайзі ніколи не було накладань
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val cardRect = RectF(0f, 0f, w.toFloat(), h.toFloat())
+        bgPaint.style = Paint.Style.FILL
+        bgPaint.color = Color.parseColor("#111827")
+        canvas.drawRoundRect(cardRect, 24f * s, 24f * s, bgPaint)
+        bgPaint.style = Paint.Style.STROKE
+        bgPaint.strokeWidth = 1f * s
+        bgPaint.color = Color.parseColor("#1F2937")
+        canvas.drawRoundRect(
+            RectF(0.5f * s, 0.5f * s, w - 0.5f * s, h - 0.5f * s),
+            24f * s,
+            24f * s,
+            bgPaint
+        )
+
+        val sep = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(42, 255, 255, 255)
+        }
 
         if (horizontal) {
             val halfW = w / 2f
             canvas.save()
             canvas.clipRect(0f, 0f, halfW, h.toFloat())
-            drawInverterPage(canvas, halfW, h.toFloat(), s, data, showDots = false, isRefreshing = isRefreshing)
+            drawInverterPage(
+                canvas = canvas,
+                w = halfW,
+                h = h.toFloat(),
+                s = s,
+                data = data,
+                showDots = false,
+                showGear = false,
+                isRefreshing = isRefreshing
+            )
             canvas.restore()
 
             canvas.save()
             canvas.translate(halfW, 0f)
             canvas.clipRect(0f, 0f, w - halfW, h.toFloat())
-            drawOutagePage(canvas, w - halfW, h.toFloat(), s, data.outages, loeGroup, showDots = false)
+            drawOutagePage(
+                canvas = canvas,
+                w = w - halfW,
+                h = h.toFloat(),
+                s = s,
+                schedule = data.outages,
+                fallbackGroup = loeGroup,
+                fallbackSyncTime = data.updatedTimeShort,
+                showDots = false,
+                showGear = true,
+                isRefreshing = isRefreshing
+            )
             canvas.restore()
 
-            canvas.drawRect(halfW - 0.5f * s, 16f * s, halfW + 0.5f * s, h - 16f * s, sep)
+            canvas.drawRect(halfW - 0.5f * s, 14f * s, halfW + 0.5f * s, h - 14f * s, sep)
             return bmp
         }
 
-        val half = h / 2f
-
+        val halfH = h / 2f
         canvas.save()
-        canvas.clipRect(0f, 0f, w.toFloat(), half)
-        drawInverterPage(canvas, w.toFloat(), half, s, data, showDots = false, isRefreshing = isRefreshing)
+        canvas.clipRect(0f, 0f, w.toFloat(), halfH)
+        drawInverterPage(
+            canvas = canvas,
+            w = w.toFloat(),
+            h = halfH,
+            s = s,
+            data = data,
+            showDots = false,
+            showGear = true,
+            isRefreshing = isRefreshing
+        )
         canvas.restore()
 
         canvas.save()
-        canvas.translate(0f, half)
-        canvas.clipRect(0f, 0f, w.toFloat(), h - half)
-        drawOutagePage(canvas, w.toFloat(), h - half, s, data.outages, loeGroup, showDots = false)
+        canvas.translate(0f, halfH)
+        canvas.clipRect(0f, 0f, w.toFloat(), h - halfH)
+        drawOutagePage(
+            canvas = canvas,
+            w = w.toFloat(),
+            h = h - halfH,
+            s = s,
+            schedule = data.outages,
+            fallbackGroup = loeGroup,
+            fallbackSyncTime = data.updatedTimeShort,
+            showDots = false,
+            showGear = false,
+            isRefreshing = isRefreshing
+        )
         canvas.restore()
 
-        canvas.drawRect(16f * s, half - 0.5f * s, w - 16f * s, half + 0.5f * s, sep)
+        canvas.drawRect(16f * s, halfH - 0.5f * s, w - 16f * s, halfH + 0.5f * s, sep)
         return bmp
     }
 
@@ -141,21 +229,40 @@ object WidgetPageRenderer {
         loeGroup: String,
         isRefreshing: Boolean = false
     ): Bitmap {
-        val (wDp, hDp) = resolveWidgetPortraitDp(context, appWidgetId)
+        val (wDp, hDp) = resolveWidgetCurrentDp(context, appWidgetId)
         val rawDensity = context.resources.displayMetrics.density
-        // Обмежуємо ширину до ~540px (~650 КБ на сторінку) для швидкого IPC і Retina-чіткості
         val s = min(rawDensity, 540f / max(160f, wDp))
 
-        val w = max(200, (wDp * s).toInt())
-        val h = max(140, (hDp * s).toInt())
+        val w = max(160, (wDp * s).toInt())
+        val h = max(92, (hDp * s).toInt())
 
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
         if (pageIndex == 0) {
-            drawInverterPage(canvas, w.toFloat(), h.toFloat(), s, data, showDots = true, isRefreshing = isRefreshing)
+            drawInverterPage(
+                canvas = canvas,
+                w = w.toFloat(),
+                h = h.toFloat(),
+                s = s,
+                data = data,
+                showDots = true,
+                showGear = true,
+                isRefreshing = isRefreshing
+            )
         } else {
-            drawOutagePage(canvas, w.toFloat(), h.toFloat(), s, data.outages, loeGroup)
+            drawOutagePage(
+                canvas = canvas,
+                w = w.toFloat(),
+                h = h.toFloat(),
+                s = s,
+                schedule = data.outages,
+                fallbackGroup = loeGroup,
+                fallbackSyncTime = data.updatedTimeShort,
+                showDots = true,
+                showGear = true,
+                isRefreshing = isRefreshing
+            )
         }
         return bmp
     }
@@ -169,7 +276,6 @@ object WidgetPageRenderer {
         for (i in 0..1) {
             val dy = if (i == 0) cy - gap else cy + gap
             if (i == activeIndex) {
-                // М'яке світіння активної точки
                 paint.color = Color.argb(65, 249, 250, 251)
                 canvas.drawCircle(cx, dy, 5.2f * s, paint)
                 paint.color = Color.parseColor("#F9FAFB")
@@ -188,15 +294,17 @@ object WidgetPageRenderer {
         s: Float,
         data: InverterStatus,
         showDots: Boolean,
+        showGear: Boolean,
         isRefreshing: Boolean
     ) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
 
-        val padL = 15f * s
-        val padR = (if (showDots) 22f else 15f) * s
-        val padT = 14f * s
-        val padB = 14f * s
+        val compactH = h < 138f * s
+        val padL = (if (w < 195f * s) 11f else 15f) * s
+        val padR = (if (showDots) 22f else if (w < 195f * s) 11f else 15f) * s
+        val padT = (if (compactH) 8f else 14f) * s
+        val padB = (if (compactH) 8f else 14f) * s
 
         // 1. Верхній рядок: неонова крапка + статус + час + шестерня
         val dotColor = try {
@@ -204,37 +312,47 @@ object WidgetPageRenderer {
         } catch (_: Exception) {
             Color.parseColor("#10B981")
         }
-        val headerCy = padT + 11f * s
+        val headerCy = padT + (if (compactH) 8.5f else 11f) * s
+        val glowR = (if (compactH) 7f else 9f) * s
+        val coreR = (if (compactH) 4f else 5f) * s
         paint.color = Color.argb(72, Color.red(dotColor), Color.green(dotColor), Color.blue(dotColor))
-        canvas.drawCircle(padL + 9f * s, headerCy, 9f * s, paint)
+        canvas.drawCircle(padL + glowR, headerCy, glowR, paint)
         paint.color = dotColor
-        canvas.drawCircle(padL + 9f * s, headerCy, 5f * s, paint)
+        canvas.drawCircle(padL + glowR, headerCy, coreR, paint)
 
-        // Час і шестерня справа
+        // Час і (за потреби) шестерня справа
         tp.typeface = Typeface.DEFAULT
-        tp.textSize = 11f * s
+        tp.textSize = (if (compactH || w < 195f * s) 9.8f else 11f) * s
         tp.color = Color.parseColor("#6B7280")
-        val timePart = if (data.updatedTimeShort != "--:--") "${data.updatedTimeShort}  ⚙" else "⚙"
-        val rightMetaW = tp.measureText(timePart)
-        val textBaseOffset = -(tp.ascent() + tp.descent()) / 2f
-        canvas.drawText(timePart, w - padR - rightMetaW, headerCy + textBaseOffset, tp)
+        val hasValidTime = data.updatedTimeShort.isNotEmpty() && data.updatedTimeShort != "--:--"
+        val timePart = when {
+            hasValidTime && showGear -> "${data.updatedTimeShort}  ⚙"
+            hasValidTime -> data.updatedTimeShort
+            showGear -> "⚙"
+            else -> ""
+        }
+        val rightMetaW = if (timePart.isNotEmpty()) tp.measureText(timePart) else 0f
+        if (timePart.isNotEmpty()) {
+            val textBaseOffset = -(tp.ascent() + tp.descent()) / 2f
+            canvas.drawText(timePart, w - padR - rightMetaW, headerCy + textBaseOffset, tp)
+        }
 
         // Заголовок статусу
         tp.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        tp.textSize = 16.5f * s
+        tp.textSize = (if (compactH || w < 195f * s) 13.5f else 16.5f) * s
         tp.color = Color.parseColor("#F9FAFB")
-        val statusStartX = padL + 24f * s
-        val maxTitleW = max(40f, (w - padR - rightMetaW - 8f * s) - statusStartX)
+        val statusStartX = padL + glowR * 2f + 5f * s
+        val maxTitleW = max(32f, (w - padR - rightMetaW - 6f * s) - statusStartX)
         val rawTitle = if (isRefreshing) "Оновлення..." else data.label
         val titleFit = TextUtils.ellipsize(rawTitle, tp, maxTitleW, TextUtils.TruncateAt.END).toString()
         val titleOffset = -(tp.ascent() + tp.descent()) / 2f
         canvas.drawText(titleFit, statusStartX, headerCy + titleOffset, tp)
 
         // 2. Сітка 2x2 із 4 плиток
-        val gridTop = padT + 31f * s
-        val gap = 8f * s
-        val tileW = (w - padL - padR - gap) / 2f
-        val tileH = max(32f * s, (h - gridTop - padB - gap) / 2f)
+        val gridTop = padT + (if (compactH) 21f else 31f) * s
+        val gap = (if (compactH) 5.5f else 8f) * s
+        val tileW = max(40f, (w - padL - padR - gap) / 2f)
+        val tileH = max(22f * s, (h - gridTop - padB - gap) / 2f)
 
         val loadText = "⚡ ${data.loadW} Вт"
         val batText = data.formatBatteryText()
@@ -263,25 +381,31 @@ object WidgetPageRenderer {
         label: String,
         value: String
     ) {
+        val compactTile = h < 42f * s || w < 95f * s
+        val cornerR = (if (compactTile) 9.5f else 13f) * s
         paint.style = Paint.Style.FILL
         paint.color = Color.parseColor("#1F2937")
-        canvas.drawRoundRect(RectF(x, y, x + w, y + h), 13f * s, 13f * s, paint)
+        canvas.drawRoundRect(RectF(x, y, x + w, y + h), cornerR, cornerR, paint)
 
-        val innerPadX = 10f * s
-        val maxTextW = max(20f, w - innerPadX * 1.8f)
+        val innerPadX = (if (compactTile) 7.5f else 10f) * s
+        val maxTextW = max(18f, w - innerPadX * 1.7f)
 
         tp.typeface = Typeface.DEFAULT
-        tp.textSize = 10.8f * s
+        tp.textSize = (if (compactTile) 9.0f else 10.8f) * s
         tp.color = Color.parseColor("#9CA3AF")
         val lblFit = TextUtils.ellipsize(label, tp, maxTextW, TextUtils.TruncateAt.END).toString()
         canvas.drawText(lblFit, x + innerPadX, y + h * 0.40f, tp)
 
         tp.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        val valSize = if (w < 115f * s) 12.8f * s else 14.2f * s
+        val valSize = when {
+            compactTile -> 10.8f * s
+            w < 115f * s -> 12.8f * s
+            else -> 14.2f * s
+        }
         tp.textSize = valSize
         tp.color = Color.parseColor("#F9FAFB")
         val valFit = TextUtils.ellipsize(value, tp, maxTextW, TextUtils.TruncateAt.END).toString()
-        canvas.drawText(valFit, x + innerPadX, y + h * 0.77f, tp)
+        canvas.drawText(valFit, x + innerPadX, y + h * 0.78f, tp)
     }
 
     private fun drawOutagePage(
@@ -291,29 +415,33 @@ object WidgetPageRenderer {
         s: Float,
         schedule: OutageSchedule?,
         fallbackGroup: String,
-        showDots: Boolean = true
+        fallbackSyncTime: String,
+        showDots: Boolean = true,
+        showGear: Boolean = true,
+        isRefreshing: Boolean = false
     ) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
 
         val slots = schedule?.intervals ?: emptyList()
-        val dense = slots.size > 2
+        val compactH = h < 140f * s
+        val dense = slots.size > 2 || compactH
 
-        val padL = 16f * s
-        val padR = (if (showDots) 23f else 16f) * s
-        val padT = (if (dense) 12f else 15f) * s
-        val padB = (if (dense) 13f else 19f) * s
-        val contentW = w - padL - padR
+        val padL = (if (w < 195f * s) 11f else 16f) * s
+        val padR = (if (showDots) 23f else if (w < 195f * s) 11f else 16f) * s
+        val padT = (if (compactH) 8f else if (dense) 12f else 15f) * s
+        val padB = (if (compactH) 9f else if (dense) 13f else 19f) * s
+        val contentW = max(60f, w - padL - padR)
 
-        // 1. БЛОК ЗАГОЛОВКА: Бейдж Групи + Львівобленерго + час оновлення
-        val hdrH = 21f * s
+        // 1. БЛОК ЗАГОЛОВКА: Бейдж Групи + Львівобленерго + час перевірки/оновлення
+        val hdrH = (if (compactH) 18f else 21f) * s
         val hdrCy = padT + hdrH / 2f
         val groupName = "Група ${(schedule?.group?.takeIf { it.isNotEmpty() }) ?: fallbackGroup}"
 
         tp.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        tp.textSize = 11f * s
+        tp.textSize = (if (compactH || w < 195f * s) 9.8f else 11f) * s
         val badgeTextW = tp.measureText(groupName)
-        val badgeW = badgeTextW + 15f * s
+        val badgeW = badgeTextW + (if (compactH) 12f else 15f) * s
         val badgeRect = RectF(padL, padT, padL + badgeW, padT + hdrH)
 
         paint.style = Paint.Style.FILL
@@ -327,92 +455,116 @@ object WidgetPageRenderer {
         tp.color = Color.parseColor("#93C5FD")
         canvas.drawText(
             groupName,
-            padL + 7.5f * s,
+            padL + (badgeW - badgeTextW) / 2f,
             hdrCy - (tp.ascent() + tp.descent()) / 2f,
             tp
         )
 
-        // Час оновлення справа
-        val updStr = schedule?.updatedTime ?: ""
+        // Час останнього оновлення віджета справа (+ іконка налаштувань, якщо у цьому куті hotspot)
+        val rawTime = schedule?.updatedTime?.takeIf { it.isNotEmpty() }
+            ?: fallbackSyncTime.takeIf { it.isNotEmpty() && it != "--:--" }
+            ?: ""
+        val updStr = when {
+            rawTime.isNotEmpty() && showGear -> "$rawTime  ⚙"
+            rawTime.isNotEmpty() -> rawTime
+            showGear -> "⚙"
+            else -> ""
+        }
         tp.typeface = Typeface.DEFAULT
-        tp.textSize = 10.8f * s
+        tp.textSize = (if (compactH || w < 195f * s) 9.6f else 10.8f) * s
         tp.color = Color.parseColor("#6B7280")
         val updW = if (updStr.isNotEmpty()) tp.measureText(updStr) else 0f
         if (updStr.isNotEmpty()) {
             canvas.drawText(updStr, w - padR - updW, hdrCy - (tp.ascent() + tp.descent()) / 2f, tp)
         }
 
-        // Назва "Львівобленерго"
-        val brandX = padL + badgeW + 6.5f * s
-        val maxBrandW = (w - padR - updW - 6f * s) - brandX
-        if (maxBrandW > 28f * s) {
+        // Назва "Львівобленерго" (або "Оновлення..." під час ручного тапу на 2-й сторінці)
+        val brandX = padL + badgeW + 6f * s
+        val maxBrandW = (w - padR - updW - 5f * s) - brandX
+        if (maxBrandW > 24f * s) {
             tp.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            tp.textSize = 12f * s
-            tp.color = Color.parseColor("#D1D5DB")
-            val brandFit = TextUtils.ellipsize("Львівобленерго", tp, maxBrandW, TextUtils.TruncateAt.END).toString()
+            tp.textSize = (if (compactH || w < 195f * s) 10.5f else 12f) * s
+            tp.color = if (isRefreshing) Color.parseColor("#93C5FD") else Color.parseColor("#D1D5DB")
+            val brandLabel = if (isRefreshing) "Оновлення..." else "Львівобленерго"
+            val brandFit = TextUtils.ellipsize(brandLabel, tp, maxBrandW, TextUtils.TruncateAt.END).toString()
             canvas.drawText(brandFit, brandX, hdrCy - (tp.ascent() + tp.descent()) / 2f, tp)
         }
 
         // Якщо відключень немає (або дані ще завантажуються)
         if (schedule == null || !schedule.hasOutages || slots.isEmpty()) {
-            val boxTop = padT + hdrH + 11f * s
-            val boxRect = RectF(padL, boxTop, w - padR, h - padT)
+            val boxTop = padT + hdrH + (if (compactH) 6f else 11f) * s
+            val boxRect = RectF(padL, boxTop, w - padR, max(boxTop + 32f * s, h - padT))
+            val boxR = (if (compactH) 11f else 15f) * s
             paint.style = Paint.Style.FILL
             paint.color = Color.argb(20, 16, 185, 129)
-            canvas.drawRoundRect(boxRect, 15f * s, 15f * s, paint)
+            canvas.drawRoundRect(boxRect, boxR, boxR, paint)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 1f * s
             paint.color = Color.argb(56, 16, 185, 129)
-            canvas.drawRoundRect(boxRect, 15f * s, 15f * s, paint)
+            canvas.drawRoundRect(boxRect, boxR, boxR, paint)
 
             val cx = boxRect.centerX()
             val cy = boxRect.centerY()
 
-            paint.style = Paint.Style.FILL
-            paint.color = Color.argb(45, 16, 185, 129)
-            canvas.drawCircle(cx, cy - 16f * s, 14f * s, paint)
+            if (boxRect.height() >= 68f * s) {
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb(45, 16, 185, 129)
+                canvas.drawCircle(cx, cy - 15f * s, 13f * s, paint)
 
-            tp.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            tp.textSize = 14f * s
-            tp.color = Color.parseColor("#34D399")
-            val checkW = tp.measureText("✓")
-            canvas.drawText("✓", cx - checkW / 2f, cy - 16f * s - (tp.ascent() + tp.descent()) / 2f, tp)
+                tp.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                tp.textSize = 13.5f * s
+                tp.color = Color.parseColor("#34D399")
+                val checkW = tp.measureText("✓")
+                canvas.drawText("✓", cx - checkW / 2f, cy - 15f * s - (tp.ascent() + tp.descent()) / 2f, tp)
 
-            val msg = if (schedule == null) "Оновлення графіка..." else "Сьогодні відключень немає"
-            tp.textSize = 13.5f * s
-            tp.color = Color.parseColor("#ECFDF5")
-            val msgFit = TextUtils.ellipsize(msg, tp, contentW - 16f * s, TextUtils.TruncateAt.END).toString()
-            val msgW = tp.measureText(msgFit)
-            canvas.drawText(msgFit, cx - msgW / 2f, cy + 10f * s, tp)
+                val msg = when {
+                    isRefreshing || schedule == null -> "Оновлення графіка..."
+                    else -> "Сьогодні відключень немає"
+                }
+                tp.textSize = (if (w < 195f * s) 11.5f else 13.5f) * s
+                tp.color = Color.parseColor("#ECFDF5")
+                val msgFit = TextUtils.ellipsize(msg, tp, contentW - 14f * s, TextUtils.TruncateAt.END).toString()
+                val msgW = tp.measureText(msgFit)
+                canvas.drawText(msgFit, cx - msgW / 2f, cy + 9f * s, tp)
 
-            tp.typeface = Typeface.DEFAULT
-            tp.textSize = 10.8f * s
-            tp.color = Color.parseColor("#9CA3AF")
-            val sub = "Електроенергія є весь день"
-            val subFit = TextUtils.ellipsize(sub, tp, contentW - 16f * s, TextUtils.TruncateAt.END).toString()
-            val subW = tp.measureText(subFit)
-            canvas.drawText(subFit, cx - subW / 2f, cy + 27f * s, tp)
+                tp.typeface = Typeface.DEFAULT
+                tp.textSize = (if (w < 195f * s) 9.8f else 10.8f) * s
+                tp.color = Color.parseColor("#9CA3AF")
+                val sub = "Електроенергія є весь день"
+                val subFit = TextUtils.ellipsize(sub, tp, contentW - 14f * s, TextUtils.TruncateAt.END).toString()
+                val subW = tp.measureText(subFit)
+                canvas.drawText(subFit, cx - subW / 2f, cy + 25f * s, tp)
+            } else {
+                // Компактна 1-рядкова висота (напр. 4x1)
+                tp.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                tp.textSize = 11.2f * s
+                tp.color = Color.parseColor("#6EE7B7")
+                val msg = if (isRefreshing || schedule == null) "✓ Оновлення графіка..." else "✓ Сьогодні відключень немає"
+                val msgFit = TextUtils.ellipsize(msg, tp, contentW - 12f * s, TextUtils.TruncateAt.END).toString()
+                val msgW = tp.measureText(msgFit)
+                canvas.drawText(msgFit, cx - msgW / 2f, cy - (tp.ascent() + tp.descent()) / 2f, tp)
+            }
 
             if (showDots) drawPageDots(canvas, w, h, s, activeIndex = 1)
             return
         }
 
-        // Розрахунок висот 4 блоків для ІДЕАЛЬНО РІВНОЇ відстані між кожним із них (space-between)
-        val cols = if (contentW < 175f * s) 1 else 2
+        // Розрахунок висот 4 блоків для рівномірної відстані між ними
+        val cols = if (contentW < 150f * s) 1 else 2
         val numChipRows = ceil(slots.size / cols.toDouble()).toInt().coerceAtLeast(1)
-        val chipH = (if (dense) 18.5f else 22.5f) * s
-        val chipGapY = (if (dense) 3.5f else 5f) * s
+        val chipH = (if (compactH) 15.5f else if (dense) 18.5f else 22.5f) * s
+        val chipGapY = (if (compactH) 2.5f else if (dense) 3.5f else 5f) * s
         val block4H = numChipRows * chipH + (numChipRows - 1) * chipGapY
 
-        val block2H = (if (dense) 16f else 18f) * s
-        val barH = (if (dense) 9.5f else 11.5f) * s
-        val labelsGap = (if (dense) 4f else 5.5f) * s
-        val labelsH = 11f * s
+        val block2H = (if (compactH) 13.5f else if (dense) 16f else 18f) * s
+        val barH = (if (compactH) 7.5f else if (dense) 9.5f else 11.5f) * s
+        val labelsGap = (if (compactH) 2.5f else if (dense) 4f else 5.5f) * s
+        val labelsH = (if (compactH) 9f else 11f) * s
         val block3H = barH + labelsGap + labelsH
 
         val availInnerH = h - padT - padB
         val totalBlocksH = hdrH + block2H + block3H + block4H
-        val evenGap = max(4f * s, (availInnerH - totalBlocksH) / 3f)
+        val evenGap = max(2f * s, (availInnerH - totalBlocksH) / 3f)
 
         val y2 = padT + hdrH + evenGap
         val y3 = y2 + block2H + evenGap
@@ -422,16 +574,16 @@ object WidgetPageRenderer {
         val b2Cy = y2 + block2H / 2f
         paint.style = Paint.Style.FILL
         paint.color = Color.argb(75, 239, 68, 68)
-        canvas.drawCircle(padL + 4.5f * s, b2Cy, 6.5f * s, paint)
+        canvas.drawCircle(padL + 4.5f * s, b2Cy, 6f * s, paint)
         paint.color = Color.parseColor("#EF4444")
-        canvas.drawCircle(padL + 4.5f * s, b2Cy, 4f * s, paint)
+        canvas.drawCircle(padL + 4.5f * s, b2Cy, 3.8f * s, paint)
 
         tp.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        tp.textSize = (if (dense) 13f else 14.5f) * s
+        tp.textSize = (if (compactH) 11.2f else if (dense) 13f else 14.5f) * s
         tp.color = Color.parseColor("#FCA5A5")
         val hoursTitle = "Без світла: ${schedule.totalHoursText}"
-        val hoursFit = TextUtils.ellipsize(hoursTitle, tp, contentW - 16f * s, TextUtils.TruncateAt.END).toString()
-        canvas.drawText(hoursFit, padL + 15f * s, b2Cy - (tp.ascent() + tp.descent()) / 2f, tp)
+        val hoursFit = TextUtils.ellipsize(hoursTitle, tp, contentW - 14f * s, TextUtils.TruncateAt.END).toString()
+        canvas.drawText(hoursFit, padL + 14f * s, b2Cy - (tp.ascent() + tp.descent()) / 2f, tp)
 
         // 3. БЛОК: Шкала доби 00 .. 06 .. 12 .. 18 .. 00
         val trackRect = RectF(padL, y3, padL + contentW, y3 + barH)
@@ -443,22 +595,19 @@ object WidgetPageRenderer {
         paint.color = Color.argb(72, 16, 185, 129)
         canvas.drawRoundRect(trackRect, barH / 2f, barH / 2f, paint)
 
-        // Поділки кожні 6 годин
         paint.style = Paint.Style.FILL
         paint.color = Color.argb(34, 255, 255, 255)
         for (frac in floatArrayOf(0.25f, 0.5f, 0.75f)) {
             val tx = padL + contentW * frac
-            canvas.drawRect(tx, y3 + 2f * s, tx + 1f * s, y3 + barH - 2f * s, paint)
+            canvas.drawRect(tx, y3 + 1.5f * s, tx + 1f * s, y3 + barH - 1.5f * s, paint)
         }
 
-        // Червоні відрізки відключень
         for (slot in slots) {
             val sh = slot.startH.coerceIn(0f, 24f)
             val eh = slot.todayEndH.coerceIn(sh, 24f)
             val segLeft = padL + (sh / 24f) * contentW
 
             if (slot.continuesTomorrow) {
-                // Червона лінія НЕ закінчується на 00 — тягнеться з градієнтом до самого краю картки!
                 val openRect = RectF(segLeft, y3 - 0.5f * s, w, y3 + barH + 0.5f * s)
                 val r = (barH + 1f * s) / 2f
                 val openPath = Path().apply {
@@ -494,22 +643,20 @@ object WidgetPageRenderer {
             }
         }
 
-        // Біла риска поточного часу ("зараз")
         val cal = Calendar.getInstance()
         val nowFrac = ((cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60f) / 24f).coerceIn(0f, 1f)
         val nowX = padL + nowFrac * contentW
         paint.style = Paint.Style.FILL
         paint.color = Color.parseColor("#F9FAFB")
         canvas.drawRoundRect(
-            RectF(nowX - 1f * s, y3 - 3.5f * s, nowX + 1f * s, y3 + barH + 3.5f * s),
+            RectF(nowX - 1f * s, y3 - 3f * s, nowX + 1f * s, y3 + barH + 3f * s),
             1.5f * s,
             1.5f * s,
             paint
         )
 
-        // Підписи 00  06  12  18  00
         tp.typeface = Typeface.DEFAULT
-        tp.textSize = (if (dense) 9.8f else 10.5f) * s
+        tp.textSize = (if (compactH) 8.6f else if (dense) 9.8f else 10.5f) * s
         tp.color = Color.parseColor("#6B7280")
         val ticks = arrayOf("00", "06", "12", "18", "00")
         val labelBaseY = y3 + barH + labelsGap - tp.ascent()
@@ -524,23 +671,23 @@ object WidgetPageRenderer {
             canvas.drawText(lbl, lx, labelBaseY, tp)
         }
 
-        // 4. БЛОК: "Час:" + сітка слотів (2 в 1 рядок; при переносі — рівний відступ зліва!)
+        // 4. БЛОК: "Час:" + сітка слотів
         tp.typeface = Typeface.DEFAULT
-        tp.textSize = (if (dense) 10.5f else 11.2f) * s
+        tp.textSize = (if (compactH) 9.4f else if (dense) 10.5f else 11.2f) * s
         tp.color = Color.parseColor("#9CA3AF")
         val capStr = "Час:"
         val capW = tp.measureText(capStr)
         val firstRowCy = y4 + chipH / 2f
         canvas.drawText(capStr, padL, firstRowCy - (tp.ascent() + tp.descent()) / 2f, tp)
 
-        val chipsStartX = padL + capW + 6f * s
-        val chipsAvailW = max(60f * s, (padL + contentW) - chipsStartX)
-        val chipGapX = 5f * s
+        val chipsStartX = padL + capW + 5.5f * s
+        val chipsAvailW = max(50f * s, (padL + contentW) - chipsStartX)
+        val chipGapX = 4.5f * s
         val singleChipMode = slots.size == 1 && cols == 2
         val chipColW = if (cols == 2) (chipsAvailW - chipGapX) / 2f else chipsAvailW
 
         tp.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        tp.textSize = (if (dense) 10.3f else 11.2f) * s
+        tp.textSize = (if (compactH) 9.2f else if (dense) 10.3f else 11.2f) * s
 
         for (idx in slots.indices) {
             val rIdx = idx / cols
@@ -550,12 +697,12 @@ object WidgetPageRenderer {
 
             val txt = slots[idx].label
             val measuredTxt = tp.measureText(txt)
-            val actualChipW = if (singleChipMode) min(chipsAvailW, measuredTxt + 16f * s) else chipColW
+            val actualChipW = if (singleChipMode) min(chipsAvailW, measuredTxt + 14f * s) else chipColW
             val chipRect = RectF(cxLeft, cyTop, cxLeft + actualChipW, cyTop + chipH)
 
             paint.style = Paint.Style.FILL
             paint.color = Color.argb(36, 239, 68, 68)
-            val cr = (if (dense) 6f else 7.5f) * s
+            val cr = (if (compactH || dense) 5.5f else 7.5f) * s
             canvas.drawRoundRect(chipRect, cr, cr, paint)
 
             paint.style = Paint.Style.STROKE
@@ -564,7 +711,7 @@ object WidgetPageRenderer {
             canvas.drawRoundRect(chipRect, cr, cr, paint)
 
             tp.color = Color.parseColor("#FECACA")
-            val fitTxt = TextUtils.ellipsize(txt, tp, actualChipW - 8f * s, TextUtils.TruncateAt.END).toString()
+            val fitTxt = TextUtils.ellipsize(txt, tp, max(16f, actualChipW - 6f * s), TextUtils.TruncateAt.END).toString()
             val fw = tp.measureText(fitTxt)
             canvas.drawText(
                 fitTxt,

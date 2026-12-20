@@ -31,6 +31,7 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.smartess.widget.ACTION_REFRESH" />
+                <action android:name="com.smartess.widget.ACTION_AUTO_REFRESH" />
                 <action android:name="com.smartess.widget.ACTION_PAGER_CLICK" />
                 <action android:name="com.smartess.widget.ACTION_PIN_SUCCESS" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
