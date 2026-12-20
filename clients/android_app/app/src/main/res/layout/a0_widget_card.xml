@@ -292,16 +292,114 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- ШАР 1Б: Двосторінковий вертикальний свайп-пейджер (активний, коли вказана група ЛОЕ) -->
-    <!-- ListView-пейджер: 2 сторінки на повну висоту віджета, свайп вгору/вниз без зациклення -->
+    <!-- ШАР 1Б-ВІЗУАЛ: ViewFlipper з ефектами перегортання (знизу-вгору / зверху-вниз) + НЕРУХОМІ точки справа -->
+    <FrameLayout
+        android:id="@+id/a0_w_22_flipper_box"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone">
+
+        <!-- Анімація свайпу ВГОРУ (нова сторінка виїжджає знизу) -->
+        <ViewFlipper
+            android:id="@+id/a0_w_23_flipper_up"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:inAnimation="@anim/widget_slide_in_bottom"
+            android:outAnimation="@anim/widget_slide_out_top">
+
+            <ImageView
+                android:id="@+id/a0_w_24_up_page0"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitXY" />
+
+            <ImageView
+                android:id="@+id/a0_w_25_up_page1"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitXY" />
+        </ViewFlipper>
+
+        <!-- Анімація свайпу ВНИЗ (попередня сторінка повертається зверху) -->
+        <ViewFlipper
+            android:id="@+id/a0_w_26_flipper_down"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:inAnimation="@anim/widget_slide_in_top"
+            android:outAnimation="@anim/widget_slide_out_bottom"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/a0_w_27_down_page0"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitXY" />
+
+            <ImageView
+                android:id="@+id/a0_w_28_down_page1"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitXY" />
+        </ViewFlipper>
+
+        <!-- Фіксовані нерухомі точки індикації сторінок (стоять на одному місці при перегортанні) -->
+        <LinearLayout
+            android:id="@+id/a0_w_29_fixed_dots_box"
+            android:layout_width="24dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="end"
+            android:layout_marginTop="40dp"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingEnd="2dp">
+
+            <ImageView
+                android:id="@+id/a0_w_30_dot_page0"
+                android:layout_width="6.5dp"
+                android:layout_height="6.5dp"
+                android:contentDescription="@null"
+                android:src="@drawable/circle_dot" />
+
+            <ImageView
+                android:id="@+id/a0_w_31_dot_page1"
+                android:layout_width="6.5dp"
+                android:layout_height="6.5dp"
+                android:layout_marginTop="6.5dp"
+                android:contentDescription="@null"
+                android:src="@drawable/circle_dot" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- ШАР 1Б-СЕНСОР ВГОРУ: Прозорий сенсор свайпу вгору (активний на 1-й сторінці) -->
     <ListView
         android:id="@+id/a0_w_19_pager_list"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:layout_marginEnd="24dp"
+        android:alpha="0.01"
         android:divider="@null"
         android:dividerHeight="0dp"
         android:overScrollMode="never"
         android:scrollbars="none"
+        android:stackFromBottom="false"
+        android:visibility="gone" />
+
+    <!-- ШАР 1Б-СЕНСОР ВНИЗ: Прозорий сенсор свайпу вниз (активний на 2-й сторінці) -->
+    <ListView
+        android:id="@+id/a0_w_32_sensor_down"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginEnd="24dp"
+        android:alpha="0.01"
+        android:divider="@null"
+        android:dividerHeight="0dp"
+        android:overScrollMode="never"
+        android:scrollbars="none"
+        android:stackFromBottom="true"
         android:visibility="gone" />
 
     <!-- ШАР 1В: обидві сторінки на одному високому віджеті (без свайпу і без точок) -->

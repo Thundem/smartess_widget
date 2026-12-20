@@ -33,6 +33,7 @@
                 <action android:name="com.smartess.widget.ACTION_REFRESH" />
                 <action android:name="com.smartess.widget.ACTION_AUTO_REFRESH" />
                 <action android:name="com.smartess.widget.ACTION_PAGER_CLICK" />
+                <action android:name="com.smartess.widget.ACTION_DOTS_TOGGLE" />
                 <action android:name="com.smartess.widget.ACTION_PIN_SUCCESS" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -41,6 +42,12 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/smartess_widget_info" />
         </receiver>
+
+        <provider
+            android:name=".SwipeSensorProvider"
+            android:authorities="com.smartess.widget.swipe"
+            android:exported="true"
+            android:grantUriPermissions="true" />
 
         <service
             android:name=".WidgetPagerRemoteViewsService"

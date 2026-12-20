@@ -988,6 +988,9 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
         <button class="ios-gen-btn" onclick="downloadIosScript()">
           📱 Створити готовий файл для iOS (smartess_widget.js)
         </button>
+        <div style="font-size:0.71rem; color:#9CA3AF; line-height:1.38;">
+          <b>Порада для iOS:</b> у розмірах <b>Medium (4×2)</b> та <b>Large (4×4)</b> обидві сторінки видно одночасно; а для перегортання свайпом із нерухомими точками складіть 2 віджети один на одний у <b>Smart Stack</b> (Parameter: <code>page=1</code> та <code>page=2</code>).
+        </div>
       </div>
     </div>
   </div>

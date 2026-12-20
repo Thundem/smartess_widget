@@ -3,16 +3,26 @@ package com.smartess.widget
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 
+/**
+ * Прозорий сенсор вертикального свайпу для віджета:
+ * - Для напрямку "up" (stackFromBottom="false", активна Сторінка 1):
+ *   позиція 0 — прозорий спейсер відпочинку (тап = оновлення даних),
+ *   позиція 1 — тригер за нижнім краєм (при свайпі вгору викликає SwipeSensorProvider -> flip на Сторінку 2).
+ * - Для напрямку "down" (stackFromBottom="true", активна Сторінка 2):
+ *   позиція 1 — прозорий спейсер відпочинку внизу (тап = оновлення даних),
+ *   позиція 0 — тригер за верхнім краєм (при свайпі вниз викликає SwipeSensorProvider -> flip на Сторінку 1).
+ */
 class WidgetPagerRemoteViewsService : RemoteViewsService() {
 
     override fun onGetViewFactory(intent: Intent): RemoteViewsFactory {
-        return PagerViewsFactory(applicationContext, intent)
+        return SwipeSensorViewsFactory(applicationContext, intent)
     }
 
-    private class PagerViewsFactory(
+    private class SwipeSensorViewsFactory(
         private val context: Context,
         intent: Intent
     ) : RemoteViewsFactory {
@@ -21,74 +31,60 @@ class WidgetPagerRemoteViewsService : RemoteViewsService() {
             AppWidgetManager.EXTRA_APPWIDGET_ID,
             AppWidgetManager.INVALID_APPWIDGET_ID
         )
+        private val direction: String =
+            intent.getStringExtra(SmartEssWidgetProvider.EXTRA_SENSOR_DIRECTION) ?: "up"
+        private val initialToken: Long =
+            intent.getLongExtra(SmartEssWidgetProvider.EXTRA_SENSOR_TOKEN, 1L)
 
-        @Volatile
-        private var cachedStatus: InverterStatus? = null
+        override fun onCreate() {}
 
-        @Volatile
-        private var loeGroup: String = ""
+        override fun onDataSetChanged() {}
 
-        override fun onCreate() {
-            reloadFromLocalState()
-        }
+        override fun onDestroy() {}
 
-        override fun onDataSetChanged() {
-            reloadFromLocalState()
-        }
-
-        private fun reloadFromLocalState() {
-            val cfg = StatusRepository.loadSettings(context)
-            loeGroup = cfg.loeGroup
-            cachedStatus = SmartEssWidgetProvider.latestRenderedStatus
-                ?: StatusRepository.loadCachedStatus(context, markStale = false)
-                ?: StatusRepository.fetchStatus(context, forceRefresh = false)
-        }
-
-        override fun onDestroy() {
-            cachedStatus = null
-        }
-
-        override fun getCount(): Int {
-            return if (loeGroup.isNotEmpty()) 2 else 1
-        }
+        override fun getCount(): Int = 2
 
         override fun getViewAt(position: Int): RemoteViews {
-            val data = cachedStatus ?: StatusRepository.fetchStatus(context, forceRefresh = false)
-            val isRefreshing = SmartEssWidgetProvider.isRefreshingOverlayActive
-
-            val bitmap = WidgetPageRenderer.renderPageBitmap(
-                context = context,
-                appWidgetId = appWidgetId,
-                pageIndex = position,
-                data = data,
-                loeGroup = loeGroup,
-                isRefreshing = isRefreshing
-            )
-
             val views = RemoteViews(context.packageName, R.layout.item_widget_page)
-            views.setImageViewBitmap(R.id.page_card_img, bitmap)
+            val isUpSensor = direction != "down"
+            val isRestItem = (isUpSensor && position == 0) || (!isUpSensor && position == 1)
+            val activePage = if (isUpSensor) 0 else 1
+            val targetPage = if (isUpSensor) 1 else 0
+            val token = SmartEssWidgetProvider.getCurrentSensorToken(appWidgetId, initialToken)
 
-            views.setOnClickFillInIntent(
-                R.id.page_hotspot_refresh,
-                Intent()
-                    .putExtra(SmartEssWidgetProvider.EXTRA_CLICK_TARGET, "refresh")
-                    .putExtra(SmartEssWidgetProvider.EXTRA_ACTIVE_PAGE, position)
-            )
-            views.setOnClickFillInIntent(
-                R.id.page_hotspot_settings,
-                Intent().putExtra(SmartEssWidgetProvider.EXTRA_CLICK_TARGET, "settings")
-            )
-            views.setOnClickFillInIntent(
-                R.id.page_hotspot_dots,
-                Intent()
-                    .putExtra(SmartEssWidgetProvider.EXTRA_CLICK_TARGET, "flip")
-                    .putExtra(SmartEssWidgetProvider.EXTRA_NEXT_PAGE, if (position == 0) 1 else 0)
-            )
+            if (isRestItem) {
+                views.setImageViewBitmap(
+                    R.id.page_card_img,
+                    WidgetPageRenderer.renderSensorRestSpacerBitmap(context, appWidgetId)
+                )
+                views.setImageViewBitmap(R.id.page_swipe_probe, null)
+                views.setOnClickFillInIntent(
+                    R.id.page_hotspot_refresh,
+                    Intent()
+                        .putExtra(SmartEssWidgetProvider.EXTRA_CLICK_TARGET, "refresh")
+                        .putExtra(SmartEssWidgetProvider.EXTRA_ACTIVE_PAGE, activePage)
+                )
+            } else {
+                views.setImageViewBitmap(
+                    R.id.page_card_img,
+                    WidgetPageRenderer.renderSensorTriggerSpacerBitmap()
+                )
+                val triggerUri = Uri.parse(
+                    "content://${SwipeSensorProvider.AUTHORITY}/flip/$appWidgetId/$targetPage/$token"
+                )
+                SmartEssWidgetProvider.grantSwipeUriToLaunchers(context, triggerUri)
+                views.setImageViewUri(R.id.page_swipe_probe, triggerUri)
+                views.setOnClickFillInIntent(
+                    R.id.page_hotspot_refresh,
+                    Intent()
+                        .putExtra(SmartEssWidgetProvider.EXTRA_CLICK_TARGET, "flip")
+                        .putExtra(SmartEssWidgetProvider.EXTRA_NEXT_PAGE, targetPage)
+                )
+            }
             return views
         }
 
         override fun getLoadingView(): RemoteViews {
-            // Повертаємо порожній прозорий фрейм без тексту "Loading...", щоб при свайпі не було мерехтіння
             return RemoteViews(context.packageName, R.layout.item_widget_page)
         }
 

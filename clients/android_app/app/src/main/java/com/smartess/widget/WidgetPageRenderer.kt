@@ -227,11 +227,13 @@ object WidgetPageRenderer {
         pageIndex: Int,
         data: InverterStatus,
         loeGroup: String,
-        isRefreshing: Boolean = false
+        isRefreshing: Boolean = false,
+        drawEmbeddedDots: Boolean = false,
+        reserveRightDotsSpace: Boolean = true
     ): Bitmap {
         val (wDp, hDp) = resolveWidgetCurrentDp(context, appWidgetId)
         val rawDensity = context.resources.displayMetrics.density
-        val s = min(rawDensity, 540f / max(160f, wDp))
+        val s = min(rawDensity, 440f / max(160f, wDp))
 
         val w = max(160, (wDp * s).toInt())
         val h = max(92, (hDp * s).toInt())
@@ -246,7 +248,8 @@ object WidgetPageRenderer {
                 h = h.toFloat(),
                 s = s,
                 data = data,
-                showDots = true,
+                showDots = drawEmbeddedDots,
+                reserveDotsSpace = reserveRightDotsSpace,
                 showGear = true,
                 isRefreshing = isRefreshing
             )
@@ -259,12 +262,28 @@ object WidgetPageRenderer {
                 schedule = data.outages,
                 fallbackGroup = loeGroup,
                 fallbackSyncTime = data.updatedTimeShort,
-                showDots = true,
+                showDots = drawEmbeddedDots,
+                reserveDotsSpace = reserveRightDotsSpace,
                 showGear = true,
                 isRefreshing = isRefreshing
             )
         }
         return bmp
+    }
+
+    /** Прозорий спейсер (висота віджета + 20dp порогу свайпу) для центральної позиції сенсора. */
+    fun renderSensorRestSpacerBitmap(context: Context, appWidgetId: Int): Bitmap {
+        val (wDp, hDp) = resolveWidgetCurrentDp(context, appWidgetId)
+        val sensorWidthDp = max(120f, wDp - 24f)
+        val sensorHeightDp = max(100f, hDp + 20f)
+        val w = sensorWidthDp.toInt().coerceIn(120, 420)
+        val h = max(100, (w * (sensorHeightDp / sensorWidthDp)).toInt())
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /** Короткий прозорий елемент-тригер за межами екрана, що з'являється при свайпі. */
+    fun renderSensorTriggerSpacerBitmap(): Bitmap {
+        return Bitmap.createBitmap(120, 48, Bitmap.Config.ARGB_8888)
     }
 
     private fun drawPageDots(canvas: Canvas, w: Float, h: Float, s: Float, activeIndex: Int) {
@@ -294,6 +313,7 @@ object WidgetPageRenderer {
         s: Float,
         data: InverterStatus,
         showDots: Boolean,
+        reserveDotsSpace: Boolean = showDots,
         showGear: Boolean,
         isRefreshing: Boolean
     ) {
@@ -302,7 +322,7 @@ object WidgetPageRenderer {
 
         val compactH = h < 138f * s
         val padL = (if (w < 195f * s) 11f else 15f) * s
-        val padR = (if (showDots) 22f else if (w < 195f * s) 11f else 15f) * s
+        val padR = (if (showDots || reserveDotsSpace) 22f else if (w < 195f * s) 11f else 15f) * s
         val padT = (if (compactH) 8f else 14f) * s
         val padB = (if (compactH) 8f else 14f) * s
 
@@ -417,6 +437,7 @@ object WidgetPageRenderer {
         fallbackGroup: String,
         fallbackSyncTime: String,
         showDots: Boolean = true,
+        reserveDotsSpace: Boolean = showDots,
         showGear: Boolean = true,
         isRefreshing: Boolean = false
     ) {
@@ -428,7 +449,7 @@ object WidgetPageRenderer {
         val dense = slots.size > 2 || compactH
 
         val padL = (if (w < 195f * s) 11f else 16f) * s
-        val padR = (if (showDots) 23f else if (w < 195f * s) 11f else 16f) * s
+        val padR = (if (showDots || reserveDotsSpace) 23f else if (w < 195f * s) 11f else 16f) * s
         val padT = (if (compactH) 8f else if (dense) 12f else 15f) * s
         val padB = (if (compactH) 9f else if (dense) 13f else 19f) * s
         val contentW = max(60f, w - padL - padR)

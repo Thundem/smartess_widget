@@ -229,6 +229,19 @@ async function promptCredentialsSetup(currentConfig) {
   };
 }
 
+async function showSmartStackGuide() {
+  const guide = new Alert();
+  guide.title = "Свайп сторінок на iOS (Smart Stack)";
+  guide.message =
+    "Щоб гортати сторінки вгору/вниз із системною анімацією перегортання та нерухомими точками справа:\n\n" +
+    "1. Додайте на екран 1-й віджет Scriptable → виберіть smartess_widget → у полі Parameter напишіть: page=1\n" +
+    "2. Додайте 2-й такий самий віджет → у полі Parameter напишіть: page=2\n" +
+    "3. Перетягніть другий віджет поверх першого (утвориться Стопка) і вимкніть «Смарт-ротацію».\n\n" +
+    "Або просто додайте один віджет Medium (4×2) чи Large (4×4) без параметра — тоді обидві сторінки відображаються одночасно поруч або одна під одною!";
+  guide.addAction("Зрозуміло");
+  await guide.presentAlert();
+}
+
 async function runInteractiveMenuIfNeeded(configObj) {
   const isUnconfigured =
     !configObj.baseUrl ||
@@ -246,6 +259,7 @@ async function runInteractiveMenuIfNeeded(configObj) {
   menu.addAction("Прев’ю: Сторінка 1 (Інвертор)");
   if (configObj.loeGroup) {
     menu.addAction("Прев’ю: Сторінка 2 (Відключення ЛОЕ)");
+    menu.addAction("Як увімкнути свайп на iOS (Smart Stack)");
   }
   menu.addAction("Змінити налаштування / групу");
   menu.addAction("Оновити віджет з GitHub");
@@ -257,8 +271,12 @@ async function runInteractiveMenuIfNeeded(configObj) {
   if (configObj.loeGroup) {
     if (action === 0) return { ...configObj, previewPage: 0 };
     if (action === 1) return { ...configObj, previewPage: 1 };
-    if (action === 2) return await promptCredentialsSetup(configObj);
-    if (action === 3) {
+    if (action === 2) {
+      await showSmartStackGuide();
+      return null;
+    }
+    if (action === 3) return await promptCredentialsSetup(configObj);
+    if (action === 4) {
       await updateScriptFromGitHub();
       return configObj;
     }
@@ -962,8 +980,17 @@ async function main() {
 
   if (config.runsInWidget) {
     Script.setWidget(widget);
-  } else {
-    await widget.presentMedium();
+  } else if (!forceRefresh && qp.flip !== "1") {
+    // Показуємо прев'ю тільки при запуску з меню Scriptable (а при тапі з робочого столу завершуємо миттєво)
+    if (conn.previewPage !== undefined && conn.loeGroup) {
+      const singlePreview =
+        conn.previewPage === 1
+          ? buildOutagePageWidget(statusData, conn, true)
+          : buildInverterPageWidget(statusData, conn, true);
+      await singlePreview.presentMedium();
+    } else {
+      await widget.presentMedium();
+    }
   }
   Script.complete();
 }

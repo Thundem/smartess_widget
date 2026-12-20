@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
@@ -23,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 class SmartEssWidgetProvider : AppWidgetProvider() {
 
@@ -36,6 +38,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         super.onDisabled(context)
         cancelFiveMinuteAlarm(context)
         widgetModes.clear()
+        armedSensorTokens.clear()
     }
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
@@ -43,6 +46,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         for (id in appWidgetIds) {
             widgetModes.remove(id)
             activePagerPages.remove(id)
+            armedSensorTokens.remove(id)
         }
     }
 
@@ -52,7 +56,6 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         ensureNetworkMonitorRegistered(context)
-        // Лаунчер ініціалізує віджети заново — скидаємо кеш режимів, щоб гарантовано прив'язати адаптер
         for (id in appWidgetIds) {
             widgetModes.remove(id)
         }
@@ -67,7 +70,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         newOptions: Bundle
     ) {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
-        // При зміні розміру очищуємо режим віджета, щоб шари (пейджер / 2-в-1) перемкнулися без жодних накладань
+        // При зміні розміру очищуємо режим, щоб шари перемкнулися без накладань і під новий розмір
         widgetModes.remove(appWidgetId)
         val pending = goAsync()
         scheduler.execute {
@@ -103,6 +106,25 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                 )
                 return
             }
+            ACTION_DOTS_TOGGLE -> {
+                val wId = intent.getIntExtra(
+                    AppWidgetManager.EXTRA_APPWIDGET_ID,
+                    AppWidgetManager.INVALID_APPWIDGET_ID
+                )
+                if (wId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                    val pending = goAsync()
+                    scheduler.execute {
+                        try {
+                            val cur = activePagerPages[wId] ?: 0
+                            val target = if (cur == 0) 1 else 0
+                            animateFlipToPage(context.applicationContext, wId, target)
+                        } finally {
+                            pending.finish()
+                        }
+                    }
+                }
+                return
+            }
             ACTION_PAGER_CLICK -> {
                 val wId = intent.getIntExtra(
                     AppWidgetManager.EXTRA_APPWIDGET_ID,
@@ -118,16 +140,18 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                     "flip" -> {
                         val nextPage = intent.getIntExtra(EXTRA_NEXT_PAGE, 1)
                         if (wId != AppWidgetManager.INVALID_APPWIDGET_ID) {
-                            activePagerPages[wId] = nextPage
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                val rv = RemoteViews(context.packageName, R.layout.a0_widget_card)
-                                rv.setScrollPosition(R.id.a0_w_19_pager_list, nextPage)
-                                AppWidgetManager.getInstance(context).partiallyUpdateAppWidget(wId, rv)
+                            val pending = goAsync()
+                            scheduler.execute {
+                                try {
+                                    animateFlipToPage(context.applicationContext, wId, nextPage)
+                                } finally {
+                                    pending.finish()
+                                }
                             }
                         }
                     }
                     else -> {
-                        // Зберігаємо поточну сторінку, на якій натиснули оновлення, і оновлюємо БЕЗ скидання на 1-шу!
+                        // Тап по картці оновлює дані і ЗАЛИШАЄТЬСЯ на поточній сторінці (не скидає на 1-шу!)
                         val tappedPage = intent.getIntExtra(EXTRA_ACTIVE_PAGE, -1)
                         if (wId != AppWidgetManager.INVALID_APPWIDGET_ID && tappedPage in 0..1) {
                             activePagerPages[wId] = tappedPage
@@ -166,10 +190,14 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         const val ACTION_REFRESH = "com.smartess.widget.ACTION_REFRESH"
         const val ACTION_AUTO_REFRESH = "com.smartess.widget.ACTION_AUTO_REFRESH"
         const val ACTION_PAGER_CLICK = "com.smartess.widget.ACTION_PAGER_CLICK"
+        const val ACTION_DOTS_TOGGLE = "com.smartess.widget.ACTION_DOTS_TOGGLE"
         const val ACTION_PIN_SUCCESS = "com.smartess.widget.ACTION_PIN_SUCCESS"
+
         const val EXTRA_CLICK_TARGET = "click_target"
         const val EXTRA_NEXT_PAGE = "next_page"
         const val EXTRA_ACTIVE_PAGE = "active_page"
+        const val EXTRA_SENSOR_DIRECTION = "sensor_direction"
+        const val EXTRA_SENSOR_TOKEN = "sensor_token"
 
         private const val MODE_OFFLINE = 1
         private const val MODE_SINGLE = 2
@@ -188,6 +216,8 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
 
         private val widgetModes = ConcurrentHashMap<Int, Int>()
         private val activePagerPages = ConcurrentHashMap<Int, Int>()
+        private val armedSensorTokens = ConcurrentHashMap<Int, Long>()
+        private val tokenCounter = AtomicLong(SystemClock.elapsedRealtime())
 
         @Volatile
         private var networkCallbackRegistered = false
@@ -199,6 +229,148 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         private var lastAutoReconnectAttemptMs = 0L
 
         private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+
+        private fun issueNewSensorToken(widgetId: Int): Long {
+            val tok = tokenCounter.incrementAndGet()
+            armedSensorTokens[widgetId] = tok
+            return tok
+        }
+
+        fun getCurrentSensorToken(widgetId: Int, fallback: Long): Long {
+            return armedSensorTokens[widgetId] ?: fallback
+        }
+
+        fun grantSwipeUriToLaunchers(context: Context, uri: Uri) {
+            try {
+                val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                @Suppress("DEPRECATION")
+                val infos = context.packageManager.queryIntentActivities(
+                    homeIntent,
+                    PackageManager.MATCH_DEFAULT_ONLY
+                )
+                for (ri in infos) {
+                    val pkg = ri.activityInfo?.packageName ?: continue
+                    context.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        /**
+         * Викликається із SwipeSensorProvider у момент, коли палець свайпає вгору (targetPage=1) або вниз (targetPage=0).
+         */
+        fun onSwipeSensorTriggered(
+            context: Context,
+            widgetId: Int,
+            targetPage: Int,
+            token: Long
+        ) {
+            if (targetPage !in 0..1) return
+            // Атомарно перевіряємо й гасимо токен, щоб один свайп спрацьовував рівно 1 раз
+            if (!armedSensorTokens.remove(widgetId, token)) return
+
+            scheduler.execute {
+                animateFlipToPage(context, widgetId, targetPage)
+            }
+        }
+
+        /**
+         * Миттєво перемальовує сторінку у ViewFlipper із анімацією виїзду знизу (0->1) або зверху (1->0),
+         * оновлює нерухомі точки справа та взводить прозорий сенсор протилежного напрямку.
+         */
+        fun animateFlipToPage(context: Context, widgetId: Int, targetPage: Int) {
+            val clampedTarget = targetPage.coerceIn(0, 1)
+            val currentPage = activePagerPages[widgetId] ?: 0
+            activePagerPages[widgetId] = clampedTarget
+            val newToken = issueNewSensorToken(widgetId)
+            val manager = AppWidgetManager.getInstance(context)
+
+            // Якщо віджет ще не був у режимі пейджера — робимо повну ініціалізацію
+            if (widgetModes[widgetId] != MODE_PAGER) {
+                val data = latestRenderedStatus
+                    ?: StatusRepository.loadCachedStatus(context, markStale = false)
+                    ?: StatusRepository.fetchStatus(context, forceRefresh = false)
+                renderStatusToWidgets(context, data, forceFullRebind = true)
+                return
+            }
+
+            val rv = RemoteViews(context.packageName, R.layout.a0_widget_card)
+            if (clampedTarget != currentPage) {
+                if (clampedTarget == 1) {
+                    // Свайп ВГОРУ: Сторінка 1 від'їжджає вгору, Сторінка 2 виїжджає знизу
+                    rv.setViewVisibility(R.id.a0_w_26_flipper_down, View.GONE)
+                    rv.setViewVisibility(R.id.a0_w_23_flipper_up, View.VISIBLE)
+                    rv.setDisplayedChild(R.id.a0_w_23_flipper_up, 1)
+                    rv.setDisplayedChild(R.id.a0_w_26_flipper_down, 1)
+                } else {
+                    // Свайп ВНИЗ: Сторінка 2 від'їжджає вниз, Сторінка 1 повертається зверху
+                    rv.setViewVisibility(R.id.a0_w_23_flipper_up, View.GONE)
+                    rv.setViewVisibility(R.id.a0_w_26_flipper_down, View.VISIBLE)
+                    rv.setDisplayedChild(R.id.a0_w_26_flipper_down, 0)
+                    rv.setDisplayedChild(R.id.a0_w_23_flipper_up, 0)
+                }
+            }
+
+            applyFixedDotsColors(rv, activePage = clampedTarget)
+            bindActiveSwipeSensor(context, rv, widgetId, activePage = clampedTarget, token = newToken)
+            manager.partiallyUpdateAppWidget(widgetId, rv)
+        }
+
+        private fun applyFixedDotsColors(views: RemoteViews, activePage: Int) {
+            val activeColor = Color.parseColor("#FFF9FAFB")
+            val inactiveColor = Color.parseColor("#669CA3AF")
+            views.setInt(
+                R.id.a0_w_30_dot_page0,
+                "setColorFilter",
+                if (activePage == 0) activeColor else inactiveColor
+            )
+            views.setInt(
+                R.id.a0_w_31_dot_page1,
+                "setColorFilter",
+                if (activePage == 1) activeColor else inactiveColor
+            )
+        }
+
+        private fun buildSensorServiceIntent(
+            context: Context,
+            widgetId: Int,
+            direction: String,
+            token: Long
+        ): Intent {
+            return Intent(context, WidgetPagerRemoteViewsService::class.java).apply {
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                putExtra(EXTRA_SENSOR_DIRECTION, direction)
+                putExtra(EXTRA_SENSOR_TOKEN, token)
+                this.data = Uri.parse("smartess://swipe_sensor/$widgetId/$direction/$token")
+            }
+        }
+
+        private fun bindActiveSwipeSensor(
+            context: Context,
+            views: RemoteViews,
+            widgetId: Int,
+            activePage: Int,
+            token: Long
+        ) {
+            val clickTemplate = buildPagerClickTemplate(context, widgetId)
+            if (activePage == 0) {
+                views.setViewVisibility(R.id.a0_w_32_sensor_down, View.GONE)
+                views.setViewVisibility(R.id.a0_w_19_pager_list, View.VISIBLE)
+                views.setRemoteAdapter(
+                    R.id.a0_w_19_pager_list,
+                    buildSensorServiceIntent(context, widgetId, direction = "up", token = token)
+                )
+                views.setPendingIntentTemplate(R.id.a0_w_19_pager_list, clickTemplate)
+            } else {
+                views.setViewVisibility(R.id.a0_w_19_pager_list, View.GONE)
+                views.setViewVisibility(R.id.a0_w_32_sensor_down, View.VISIBLE)
+                views.setRemoteAdapter(
+                    R.id.a0_w_32_sensor_down,
+                    buildSensorServiceIntent(context, widgetId, direction = "down", token = token)
+                )
+                views.setPendingIntentTemplate(R.id.a0_w_32_sensor_down, clickTemplate)
+            }
+        }
 
         fun scheduleFiveMinuteAlarm(context: Context) {
             try {
@@ -330,6 +502,19 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             )
         }
 
+        private fun buildDotsTogglePendingIntent(context: Context, widgetId: Int): PendingIntent {
+            val intent = Intent(context, SmartEssWidgetProvider::class.java).apply {
+                action = ACTION_DOTS_TOGGLE
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+            }
+            return PendingIntent.getBroadcast(
+                context,
+                5000 + widgetId,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
         private fun buildPagerClickTemplate(context: Context, widgetId: Int): PendingIntent {
             val intent = Intent(context, SmartEssWidgetProvider::class.java).apply {
                 action = ACTION_PAGER_CLICK
@@ -368,19 +553,52 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        /**
-         * Повністю приховує всі взаємовиключні шари перед увімкненням потрібного,
-         * щоб під час зміни розміру у Xiaomi MIUI / HyperOS сторінки ніколи не накладалися одна на одну.
-         */
         private fun resetAllLayers(views: RemoteViews) {
             views.setViewVisibility(R.id.a0_w_02_normal_content, View.GONE)
+            views.setViewVisibility(R.id.a0_w_22_flipper_box, View.GONE)
             views.setViewVisibility(R.id.a0_w_19_pager_list, View.GONE)
+            views.setViewVisibility(R.id.a0_w_32_sensor_down, View.GONE)
             views.setViewVisibility(R.id.a0_w_20_combined_img, View.GONE)
             views.setViewVisibility(R.id.a0_w_21_combined_settings, View.GONE)
             views.setViewVisibility(R.id.a0_w_13_offline_overlay, View.GONE)
             views.setImageViewBitmap(R.id.a0_w_20_combined_img, null)
             views.setImageViewBitmap(R.id.a0_w_14_iv_blur_bg, null)
             views.setInt(R.id.a0_w_01_root, "setBackgroundResource", R.drawable.widget_bg)
+        }
+
+        private fun setFlipperPageBitmaps(
+            context: Context,
+            views: RemoteViews,
+            widgetId: Int,
+            data: InverterStatus,
+            loeGroup: String,
+            isRefreshing: Boolean
+        ) {
+            val bmp0 = WidgetPageRenderer.renderPageBitmap(
+                context = context,
+                appWidgetId = widgetId,
+                pageIndex = 0,
+                data = data,
+                loeGroup = loeGroup,
+                isRefreshing = isRefreshing,
+                drawEmbeddedDots = false,
+                reserveRightDotsSpace = true
+            )
+            val bmp1 = WidgetPageRenderer.renderPageBitmap(
+                context = context,
+                appWidgetId = widgetId,
+                pageIndex = 1,
+                data = data,
+                loeGroup = loeGroup,
+                isRefreshing = isRefreshing,
+                drawEmbeddedDots = false,
+                reserveRightDotsSpace = true
+            )
+            // Передаємо ті самі посилання bmp0 та bmp1 в обидва ViewFlipper (BitmapCache серіалізує кожен лише 1 раз)
+            views.setImageViewBitmap(R.id.a0_w_24_up_page0, bmp0)
+            views.setImageViewBitmap(R.id.a0_w_25_up_page1, bmp1)
+            views.setImageViewBitmap(R.id.a0_w_27_down_page0, bmp0)
+            views.setImageViewBitmap(R.id.a0_w_28_down_page1, bmp1)
         }
 
         fun renderStatusToWidgets(
@@ -435,9 +653,17 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                 val previousMode = if (forceFullRebind) null else widgetModes[widgetId]
 
                 if (targetMode == MODE_PAGER && previousMode == MODE_PAGER) {
-                    // КРИТИЧНО: якщо пейджер уже активний, НЕ перевстановлюємо setRemoteAdapter через updateAppWidget,
-                    // а оновлюємо елементи на місці — тоді віджет НЕ перекидає з 2-ї сторінки назад на 1-шу!
-                    manager.notifyAppWidgetViewDataChanged(widgetId, R.id.a0_w_19_pager_list)
+                    // Оновлюємо картинки обох сторінок на місці БЕЗ скидання активної сторінки і БЕЗ зайвої анімації!
+                    val rv = RemoteViews(context.packageName, R.layout.a0_widget_card)
+                    setFlipperPageBitmaps(
+                        context = context,
+                        views = rv,
+                        widgetId = widgetId,
+                        data = data,
+                        loeGroup = cfg.loeGroup,
+                        isRefreshing = isRefreshingOverlayActive
+                    )
+                    manager.partiallyUpdateAppWidget(widgetId, rv)
                     continue
                 }
 
@@ -470,28 +696,48 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                         manager.updateAppWidget(widgetId, views)
                     }
                     MODE_PAGER -> {
-                        views.setViewVisibility(R.id.a0_w_19_pager_list, View.VISIBLE)
-                        val svcIntent = Intent(context, WidgetPagerRemoteViewsService::class.java).apply {
-                            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-                            this.data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
-                        }
-                        views.setRemoteAdapter(R.id.a0_w_19_pager_list, svcIntent)
-                        views.setPendingIntentTemplate(
-                            R.id.a0_w_19_pager_list,
-                            buildPagerClickTemplate(context, widgetId)
+                        val currentPage = (activePagerPages[widgetId] ?: 0).coerceIn(0, 1)
+                        activePagerPages[widgetId] = currentPage
+                        val token = issueNewSensorToken(widgetId)
+
+                        views.setViewVisibility(R.id.a0_w_22_flipper_box, View.VISIBLE)
+                        views.setViewVisibility(R.id.a0_w_21_combined_settings, View.VISIBLE)
+                        setFlipperPageBitmaps(
+                            context = context,
+                            views = views,
+                            widgetId = widgetId,
+                            data = data,
+                            loeGroup = cfg.loeGroup,
+                            isRefreshing = isRefreshingOverlayActive
+                        )
+
+                        // Ініціалізуємо обидва ViewFlipper на поточній сторінці (скидає mFirstTime для миттєвої 1-ї анімації)
+                        views.setViewVisibility(
+                            R.id.a0_w_23_flipper_up,
+                            if (currentPage == 0) View.VISIBLE else View.GONE
+                        )
+                        views.setViewVisibility(
+                            R.id.a0_w_26_flipper_down,
+                            if (currentPage == 1) View.VISIBLE else View.GONE
+                        )
+                        views.setDisplayedChild(R.id.a0_w_23_flipper_up, currentPage)
+                        views.setDisplayedChild(R.id.a0_w_26_flipper_down, currentPage)
+
+                        applyFixedDotsColors(views, activePage = currentPage)
+                        views.setOnClickPendingIntent(
+                            R.id.a0_w_29_fixed_dots_box,
+                            buildDotsTogglePendingIntent(context, widgetId)
+                        )
+                        views.setOnClickPendingIntent(R.id.a0_w_21_combined_settings, settingsPi)
+
+                        bindActiveSwipeSensor(
+                            context = context,
+                            views = views,
+                            widgetId = widgetId,
+                            activePage = currentPage,
+                            token = token
                         )
                         manager.updateAppWidget(widgetId, views)
-                        manager.notifyAppWidgetViewDataChanged(widgetId, R.id.a0_w_19_pager_list)
-
-                        // Якщо перед офлайном/ресайзом користувач був на 2-й сторінці — відновлюємо її
-                        val savedPage = activePagerPages[widgetId] ?: 0
-                        if (savedPage == 1 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            scheduler.schedule({
-                                val rv = RemoteViews(context.packageName, R.layout.a0_widget_card)
-                                rv.setScrollPosition(R.id.a0_w_19_pager_list, 1)
-                                manager.partiallyUpdateAppWidget(widgetId, rv)
-                            }, 350L, TimeUnit.MILLISECONDS)
-                        }
                     }
                     else -> {
                         views.setViewVisibility(R.id.a0_w_02_normal_content, View.VISIBLE)
@@ -542,7 +788,18 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             for (widgetId in ids) {
                 when (widgetModes[widgetId]) {
                     MODE_PAGER -> {
-                        manager.notifyAppWidgetViewDataChanged(widgetId, R.id.a0_w_19_pager_list)
+                        if (prevData != null) {
+                            val rv = RemoteViews(context.packageName, R.layout.a0_widget_card)
+                            setFlipperPageBitmaps(
+                                context = context,
+                                views = rv,
+                                widgetId = widgetId,
+                                data = prevData,
+                                loeGroup = cfg.loeGroup,
+                                isRefreshing = true
+                            )
+                            manager.partiallyUpdateAppWidget(widgetId, rv)
+                        }
                     }
                     MODE_COMBINED_VERT, MODE_COMBINED_HORIZ -> {
                         if (prevData != null) {
