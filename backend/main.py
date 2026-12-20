@@ -971,7 +971,7 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
         <input id="inpPass" type="password" placeholder="Пароль SmartESS (DESS_PASSWORD)" autocomplete="current-password" />
 
         <div class="field-lbl">Графік відключень Львівобленерго (опціонально)</div>
-        <select id="inpGroup">
+        <select id="inpGroup" onchange="toggleLayoutModeField()">
           <option value="">— Не показувати графік відключень —</option>
           <option value="1.1">Група 1.1</option>
           <option value="1.2">Група 1.2</option>
@@ -986,6 +986,14 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
           <option value="6.1">Група 6.1</option>
           <option value="6.2">Група 6.2</option>
         </select>
+
+        <div id="layoutModeWrap" style="display:none; flex-direction:column; gap:5px;">
+          <div class="field-lbl" style="margin-bottom:0;">Вигляд великого віджета (2 сторінки чи по 1)</div>
+          <select id="inpLayoutMode">
+            <option value="combined">2 сторінки разом (якщо дозволяє розмір)</option>
+            <option value="swipe">По 1 сторінці (перемикання / свайп)</option>
+          </select>
+        </div>
 
         <div class="auth-actions">
           <button class="secondary" onclick="clearCreds()">Очистити</button>
@@ -1006,6 +1014,7 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
     const LS_USER = 'smartess_user';
     const LS_PASS = 'smartess_pass';
     const LS_GROUP = 'smartess_loe_group';
+    const LS_LAYOUT_MODE = 'smartess_layout_mode';
 
     let activePage = 0;
     const viewport = document.getElementById('viewport');
@@ -1038,6 +1047,11 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
       applySlide(0);
     }
 
+    function toggleLayoutModeField() {
+      const grpVal = document.getElementById('inpGroup').value.trim();
+      document.getElementById('layoutModeWrap').style.display = grpVal ? 'flex' : 'none';
+    }
+
     function toggleAuth(forceShow) {
       const box = document.getElementById('authBox');
       const show = forceShow !== undefined ? forceShow : !box.classList.contains('open');
@@ -1046,6 +1060,8 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
         document.getElementById('inpUser').value = localStorage.getItem(LS_USER) || '';
         document.getElementById('inpPass').value = localStorage.getItem(LS_PASS) || '';
         document.getElementById('inpGroup').value = localStorage.getItem(LS_GROUP) || '';
+        document.getElementById('inpLayoutMode').value = localStorage.getItem(LS_LAYOUT_MODE) || 'combined';
+        toggleLayoutModeField();
       }
     }
 
@@ -1053,6 +1069,7 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
       localStorage.setItem(LS_USER, document.getElementById('inpUser').value.trim());
       localStorage.setItem(LS_PASS, document.getElementById('inpPass').value);
       localStorage.setItem(LS_GROUP, document.getElementById('inpGroup').value.trim());
+      localStorage.setItem(LS_LAYOUT_MODE, document.getElementById('inpLayoutMode').value || 'combined');
       toggleAuth(false);
       updateViewportSwipeState();
       loadStatus(true);
@@ -1073,10 +1090,12 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
       const userVal = document.getElementById('inpUser').value.trim();
       const passVal = document.getElementById('inpPass').value;
       const grpVal = document.getElementById('inpGroup').value.trim();
+      const modeVal = document.getElementById('inpLayoutMode').value || 'combined';
 
       if (userVal) localStorage.setItem(LS_USER, userVal);
       if (passVal) localStorage.setItem(LS_PASS, passVal);
       localStorage.setItem(LS_GROUP, grpVal);
+      localStorage.setItem(LS_LAYOUT_MODE, modeVal);
       updateViewportSwipeState();
 
       try {
@@ -1101,6 +1120,10 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
           .replace(
             /const PREFILLED_LOE_GROUP = "[^"]*";/,
             `const PREFILLED_LOE_GROUP = ${JSON.stringify(grpVal)};`
+          )
+          .replace(
+            /const PREFILLED_LAYOUT_MODE = "[^"]*";/,
+            `const PREFILLED_LAYOUT_MODE = ${JSON.stringify(modeVal)};`
           );
 
         const blob = new Blob([code], { type: 'application/javascript;charset=utf-8' });

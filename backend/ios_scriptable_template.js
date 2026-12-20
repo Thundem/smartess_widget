@@ -22,11 +22,12 @@ const DEFAULT_BACKEND_URL = "https://your-backend.onrender.com";
 const PREFILLED_USERNAME = "";
 const PREFILLED_PASSWORD = "";
 const PREFILLED_LOE_GROUP = ""; // Напр. "2.1" або "" (якщо графік відключень не потрібен)
+const PREFILLED_LAYOUT_MODE = "combined"; // "combined" (2 сторінки разом) або "swipe" (по 1 сторінці)
 // ===================================================================
 
 const GITHUB_RAW_SCRIPT_URL =
   "https://raw.githubusercontent.com/Thundem/smartess_widget/main/clients/ios_scriptable.js";
-const SCRIPT_VERSION = "1.9.0";
+const SCRIPT_VERSION = "2.0.0";
 
 const REQUEST_TIMEOUT_SECONDS = 12;
 const REFRESH_ONLINE_MINUTES = 5;
@@ -36,6 +37,7 @@ const KEYCHAIN_URL_KEY = "smartess_widget_backend_url";
 const KEYCHAIN_USER_KEY = "smartess_widget_username";
 const KEYCHAIN_PASS_KEY = "smartess_widget_password";
 const KEYCHAIN_GROUP_KEY = "smartess_widget_loe_group";
+const KEYCHAIN_LAYOUT_MODE_KEY = "smartess_widget_layout_mode";
 const KEYCHAIN_PAGE_KEY = "smartess_widget_active_page";
 
 const VALID_GROUPS = [
@@ -108,6 +110,12 @@ function bootstrapPrefilledCredentialsIfNeeded() {
   if (normPrefilledGroup && !Keychain.contains(KEYCHAIN_GROUP_KEY)) {
     setKeychainValue(KEYCHAIN_GROUP_KEY, normPrefilledGroup);
   }
+  if (PREFILLED_LAYOUT_MODE && !Keychain.contains(KEYCHAIN_LAYOUT_MODE_KEY)) {
+    setKeychainValue(
+      KEYCHAIN_LAYOUT_MODE_KEY,
+      PREFILLED_LAYOUT_MODE === "swipe" ? "swipe" : "combined"
+    );
+  }
 }
 
 function resolveConnectionConfig() {
@@ -121,6 +129,10 @@ function resolveConnectionConfig() {
       ? getKeychainValue(KEYCHAIN_GROUP_KEY)
       : PREFILLED_LOE_GROUP
   );
+  const rawMode = Keychain.contains(KEYCHAIN_LAYOUT_MODE_KEY)
+    ? getKeychainValue(KEYCHAIN_LAYOUT_MODE_KEY)
+    : PREFILLED_LAYOUT_MODE;
+  let layoutMode = rawMode === "swipe" ? "swipe" : "combined";
   let forcedPage = null; // 0 = Інвертор, 1 = Відключення (для iOS Smart Stack зі свайпом!)
 
   const param = (args.widgetParameter || "").trim();
@@ -130,6 +142,10 @@ function resolveConnectionConfig() {
       forcedPage = 0;
     } else if (lower === "page=2" || lower === "outages" || lower === "loe") {
       forcedPage = 1;
+    } else if (lower === "swipe" || lower === "single") {
+      layoutMode = "swipe";
+    } else if (lower === "combined" || lower === "2in1") {
+      layoutMode = "combined";
     } else if (param.includes("|")) {
       // Формат: https://server.onrender.com|login|password|2.1
       const parts = param.split("|");
@@ -146,7 +162,7 @@ function resolveConnectionConfig() {
     }
   }
 
-  return { baseUrl, username, password, loeGroup, forcedPage };
+  return { baseUrl, username, password, loeGroup, layoutMode, forcedPage };
 }
 
 async function updateScriptFromGitHub() {
@@ -253,12 +269,25 @@ async function runInteractiveMenuIfNeeded(configObj) {
   }
 
   const grpLabel = configObj.loeGroup ? `Група ${configObj.loeGroup}` : "Не вказано (лише інвертор)";
+  const modeLabel =
+    configObj.layoutMode === "swipe"
+      ? "По 1 сторінці (перемикання / Smart Stack)"
+      : "2 сторінки разом (коли дозволяє розмір)";
   const menu = new Alert();
   menu.title = `SmartESS Віджет (v${SCRIPT_VERSION})`;
-  menu.message = `Сервер: ${configObj.baseUrl}\nАкаунт: ${configObj.username || "(на сервері)"}\nВідключення ЛОЕ: ${grpLabel}`;
+  menu.message =
+    `Сервер: ${configObj.baseUrl}\n` +
+    `Акаунт: ${configObj.username || "(на сервері)"}\n` +
+    `Відключення ЛОЕ: ${grpLabel}` +
+    (configObj.loeGroup ? `\nВигляд: ${modeLabel}` : "");
   menu.addAction("Прев’ю: Сторінка 1 (Інвертор)");
   if (configObj.loeGroup) {
     menu.addAction("Прев’ю: Сторінка 2 (Відключення ЛОЕ)");
+    menu.addAction(
+      configObj.layoutMode === "swipe"
+        ? "Вигляд: перемкнути на «2 сторінки разом»"
+        : "Вигляд: перемкнути на «По 1 сторінці»"
+    );
     menu.addAction("Як увімкнути свайп на iOS (Smart Stack)");
   }
   menu.addAction("Змінити налаштування / групу");
@@ -272,11 +301,16 @@ async function runInteractiveMenuIfNeeded(configObj) {
     if (action === 0) return { ...configObj, previewPage: 0 };
     if (action === 1) return { ...configObj, previewPage: 1 };
     if (action === 2) {
+      const nextMode = configObj.layoutMode === "swipe" ? "combined" : "swipe";
+      setKeychainValue(KEYCHAIN_LAYOUT_MODE_KEY, nextMode);
+      return { ...configObj, layoutMode: nextMode };
+    }
+    if (action === 3) {
       await showSmartStackGuide();
       return null;
     }
-    if (action === 3) return await promptCredentialsSetup(configObj);
-    if (action === 4) {
+    if (action === 4) return await promptCredentialsSetup(configObj);
+    if (action === 5) {
       await updateScriptFromGitHub();
       return configObj;
     }
@@ -1054,8 +1088,9 @@ async function main() {
   } else {
     const showDots = Boolean(conn.loeGroup) && conn.forcedPage === null;
     const fam = config.widgetFamily;
+    const allowCombined = conn.layoutMode !== "swipe";
     const combined =
-      showDots && (fam === "medium" || fam === "large" || fam === "extraLarge");
+      showDots && allowCombined && (fam === "medium" || fam === "large" || fam === "extraLarge");
     const activePage = resolveActivePage(conn);
     widget = combined
       ? buildCombinedWidget(statusData, conn)

@@ -414,6 +414,20 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             }
         }
 
+        /**
+         * Інертний малий спейсер без URI для безпечного паркування неактивного сенсора,
+         * щоб під час прокрутки на стартову позицію тригер ніколи не спрацьовував сам.
+         */
+        private fun buildInertSpacerItemViews(context: Context): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.item_widget_page)
+            views.setImageViewBitmap(
+                R.id.page_card_img,
+                WidgetPageRenderer.renderSensorTriggerSpacerBitmap()
+            )
+            views.setImageViewBitmap(R.id.page_swipe_probe, null)
+            return views
+        }
+
         private fun bindActiveSwipeSensor(
             context: Context,
             views: RemoteViews,
@@ -423,11 +437,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         ) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val restViews = buildRestSensorItemViews(context, widgetId)
-                val resetSingleCollection = RemoteViews.RemoteCollectionItems.Builder()
-                    .setHasStableIds(false)
-                    .setViewTypeCount(1)
-                    .addItem(0L, restViews)
-                    .build()
+                val inertSpacer = buildInertSpacerItemViews(context)
 
                 if (activePage == 0) {
                     // Активний сенсор ВГОРУ (позиція 0 = спокій зверху, позиція 1 = тригер знизу)
@@ -439,14 +449,22 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                         .addItem(1L, triggerUp)
                         .build()
 
-                    views.setViewVisibility(R.id.a0_w_32_sensor_down, View.GONE)
-                    views.setRemoteAdapter(R.id.a0_w_32_sensor_down, resetSingleCollection)
+                    // Неактивний сенсор ВНИЗ: INVISIBLE (не ловить дотики, але має висоту > 0 і тихо паркується на позиції 1 без URI!)
+                    val inertDownItems = RemoteViews.RemoteCollectionItems.Builder()
+                        .setHasStableIds(false)
+                        .setViewTypeCount(1)
+                        .addItem(0L, inertSpacer)
+                        .addItem(1L, restViews)
+                        .build()
+
+                    views.setViewVisibility(R.id.a0_w_32_sensor_down, View.INVISIBLE)
+                    views.setRemoteAdapter(R.id.a0_w_32_sensor_down, inertDownItems)
+                    views.setScrollPosition(R.id.a0_w_32_sensor_down, 1)
 
                     views.setViewVisibility(R.id.a0_w_19_pager_list, View.VISIBLE)
                     views.setRemoteAdapter(R.id.a0_w_19_pager_list, upItems)
-                    views.setScrollPosition(R.id.a0_w_19_pager_list, 0)
                 } else {
-                    // Активний сенсор ВНИЗ із stackFromBottom="true" (позиція 1 = спокій знизу, позиція 0 = тригер зверху)
+                    // Активний сенсор ВНИЗ (вже припаркований на позиції 1 внизу — без прокрутки через 0!)
                     val triggerDown = buildTriggerSensorItemViews(context, widgetId, targetPage = 0, token = token)
                     val downItems = RemoteViews.RemoteCollectionItems.Builder()
                         .setHasStableIds(false)
@@ -455,12 +473,20 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                         .addItem(1L, restViews)
                         .build()
 
-                    views.setViewVisibility(R.id.a0_w_19_pager_list, View.GONE)
-                    views.setRemoteAdapter(R.id.a0_w_19_pager_list, resetSingleCollection)
+                    // Неактивний сенсор ВГОРУ: INVISIBLE + тихо паркується назад на позицію 0 без URI!
+                    val inertUpItems = RemoteViews.RemoteCollectionItems.Builder()
+                        .setHasStableIds(false)
+                        .setViewTypeCount(1)
+                        .addItem(0L, restViews)
+                        .addItem(1L, inertSpacer)
+                        .build()
+
+                    views.setViewVisibility(R.id.a0_w_19_pager_list, View.INVISIBLE)
+                    views.setRemoteAdapter(R.id.a0_w_19_pager_list, inertUpItems)
+                    views.setScrollPosition(R.id.a0_w_19_pager_list, 0)
 
                     views.setViewVisibility(R.id.a0_w_32_sensor_down, View.VISIBLE)
                     views.setRemoteAdapter(R.id.a0_w_32_sensor_down, downItems)
-                    views.setScrollPosition(R.id.a0_w_32_sensor_down, 1)
                 }
             } else {
                 // Резервна гілка для Android 8–11 (API 26–30)
@@ -768,8 +794,10 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                 null
             }
 
+            val allowCombined = cfg.largeLayoutMode != StatusRepository.LAYOUT_MODE_ALWAYS_SWIPE
+
             for (widgetId in ids) {
-                val combinedMode = if (hasLoeGroup && !showOverlay) {
+                val combinedMode = if (hasLoeGroup && !showOverlay && allowCombined) {
                     WidgetPageRenderer.combinedLayoutMode(context, widgetId)
                 } else {
                     0

@@ -27,6 +27,8 @@ class MainActivity : Activity() {
     private lateinit var etUsername: EditText
     private lateinit var etPassword: EditText
     private lateinit var tvLoeGroup: TextView
+    private lateinit var layoutModeSection: LinearLayout
+    private lateinit var tvLayoutMode: TextView
     private lateinit var btnSaveTest: Button
     private lateinit var btnPinWidget: Button
     private lateinit var previewBox: LinearLayout
@@ -37,6 +39,7 @@ class MainActivity : Activity() {
     private lateinit var tvPinFeedback: TextView
 
     private var selectedLoeGroup: String = ""
+    private var selectedLayoutMode: String = StatusRepository.LAYOUT_MODE_AUTO_COMBINED
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,6 +50,8 @@ class MainActivity : Activity() {
         etUsername = findViewById(R.id.et_username)
         etPassword = findViewById(R.id.et_password)
         tvLoeGroup = findViewById(R.id.tv_loe_group)
+        layoutModeSection = findViewById(R.id.layout_mode_section)
+        tvLayoutMode = findViewById(R.id.tv_layout_mode)
         btnSaveTest = findViewById(R.id.btn_save_test)
         btnPinWidget = findViewById(R.id.btn_pin_widget)
         previewBox = findViewById(R.id.preview_box)
@@ -61,10 +66,16 @@ class MainActivity : Activity() {
         etUsername.setText(current.username)
         etPassword.setText(current.password)
         selectedLoeGroup = current.loeGroup
+        selectedLayoutMode = current.largeLayoutMode
         updateLoeGroupDisplay()
+        updateLayoutModeDisplay()
 
         tvLoeGroup.setOnClickListener {
             showLoeGroupPicker()
+        }
+
+        tvLayoutMode.setOnClickListener {
+            showLayoutModePicker()
         }
 
         StatusRepository.loadCachedStatus(this, markStale = false)?.let {
@@ -93,6 +104,39 @@ class MainActivity : Activity() {
         } else {
             "Група $selectedLoeGroup (Львівобленерго)  ▾"
         }
+        layoutModeSection.visibility = if (selectedLoeGroup.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun updateLayoutModeDisplay() {
+        tvLayoutMode.text = if (selectedLayoutMode == StatusRepository.LAYOUT_MODE_ALWAYS_SWIPE) {
+            "Віджет зі свайпом (1 сторінка за раз)  ▾"
+        } else {
+            "2 сторінки разом (якщо дозволяє розмір)  ▾"
+        }
+    }
+
+    private fun showLayoutModePicker() {
+        val modes = arrayOf(
+            StatusRepository.LAYOUT_MODE_AUTO_COMBINED,
+            StatusRepository.LAYOUT_MODE_ALWAYS_SWIPE
+        )
+        val labels = arrayOf(
+            "2 сторінки разом (якщо дозволяє розмір)",
+            "Віджет зі свайпом (завжди 1 сторінка)"
+        )
+        val checkedIdx = if (selectedLayoutMode == StatusRepository.LAYOUT_MODE_ALWAYS_SWIPE) 1 else 0
+
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Вигляд віджета")
+            .setSingleChoiceItems(labels, checkedIdx) { dialog, which ->
+                selectedLayoutMode = modes.getOrElse(which) {
+                    StatusRepository.LAYOUT_MODE_AUTO_COMBINED
+                }
+                updateLayoutModeDisplay()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Скасувати", null)
+            .show()
     }
 
     private fun showLoeGroupPicker() {
@@ -126,7 +170,8 @@ class MainActivity : Activity() {
             serverUrl = normalized,
             username = etUsername.text.toString(),
             password = etPassword.text.toString(),
-            loeGroup = selectedLoeGroup
+            loeGroup = selectedLoeGroup,
+            largeLayoutMode = selectedLayoutMode
         )
         return true
     }
@@ -140,7 +185,7 @@ class MainActivity : Activity() {
         val appCtx = applicationContext
         ioExecutor.execute {
             val status = StatusRepository.fetchStatus(appCtx, forceRefresh = true)
-            SmartEssWidgetProvider.renderStatusToWidgets(appCtx, status)
+            SmartEssWidgetProvider.renderStatusToWidgets(appCtx, status, forceFullRebind = true)
 
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {

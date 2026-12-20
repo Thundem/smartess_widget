@@ -18,7 +18,8 @@ data class ConnectionSettings(
     val serverUrl: String,
     val username: String,
     val password: String,
-    val loeGroup: String
+    val loeGroup: String,
+    val largeLayoutMode: String = StatusRepository.LAYOUT_MODE_AUTO_COMBINED
 )
 
 data class OutageSlot(
@@ -75,8 +76,12 @@ object StatusRepository {
     private const val KEY_USERNAME = "username"
     private const val KEY_PASSWORD = "password"
     private const val KEY_LOE_GROUP = "loe_group"
+    private const val KEY_LARGE_LAYOUT_MODE = "large_layout_mode"
     private const val KEY_CACHED_JSON = "cached_status_json"
     private const val TIMEOUT_MS = 12_000
+
+    const val LAYOUT_MODE_AUTO_COMBINED = "combined"
+    const val LAYOUT_MODE_ALWAYS_SWIPE = "swipe"
 
     val AVAILABLE_GROUPS = listOf(
         "",
@@ -126,26 +131,40 @@ object StatusRepository {
         serverUrl: String,
         username: String,
         password: String,
-        loeGroup: String
+        loeGroup: String,
+        largeLayoutMode: String = LAYOUT_MODE_AUTO_COMBINED
     ) {
         val normalizedUrl = normalizeServerUrl(serverUrl)
         val normGroup = loeGroup.trim().takeIf { it in AVAILABLE_GROUPS } ?: ""
+        val normMode = if (largeLayoutMode == LAYOUT_MODE_ALWAYS_SWIPE) {
+            LAYOUT_MODE_ALWAYS_SWIPE
+        } else {
+            LAYOUT_MODE_AUTO_COMBINED
+        }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_SERVER_URL, normalizedUrl)
             .putString(KEY_USERNAME, username.trim())
             .putString(KEY_PASSWORD, password)
             .putString(KEY_LOE_GROUP, normGroup)
+            .putString(KEY_LARGE_LAYOUT_MODE, normMode)
             .apply()
     }
 
     fun loadSettings(context: Context): ConnectionSettings {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val rawMode = prefs.getString(KEY_LARGE_LAYOUT_MODE, LAYOUT_MODE_AUTO_COMBINED)
+        val normMode = if (rawMode == LAYOUT_MODE_ALWAYS_SWIPE) {
+            LAYOUT_MODE_ALWAYS_SWIPE
+        } else {
+            LAYOUT_MODE_AUTO_COMBINED
+        }
         return ConnectionSettings(
             serverUrl = prefs.getString(KEY_SERVER_URL, "") ?: "",
             username = prefs.getString(KEY_USERNAME, "") ?: "",
             password = prefs.getString(KEY_PASSWORD, "") ?: "",
-            loeGroup = prefs.getString(KEY_LOE_GROUP, "") ?: ""
+            loeGroup = prefs.getString(KEY_LOE_GROUP, "") ?: "",
+            largeLayoutMode = normMode
         )
     }
 

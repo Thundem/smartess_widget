@@ -157,10 +157,40 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="5dp"
-                android:layout_marginBottom="20dp"
+                android:layout_marginBottom="14dp"
                 android:text="Якщо не заповнювати — сторінка з відключеннями і точки навігації приховані."
                 android:textColor="#FF6B7280"
                 android:textSize="11.5sp" />
+
+            <!-- Вибір вигляду віджета (з'являється, коли вибрана група відключень) -->
+            <LinearLayout
+                android:id="@+id/layout_mode_section"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="18dp"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="6dp"
+                    android:text="Вигляд віджета (2 сторінки чи зі свайпом)"
+                    android:textColor="#FFD1D5DB"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/tv_layout_mode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/card_input_bg"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:padding="13dp"
+                    android:text="2 сторінки разом (якщо дозволяє розмір)  ▾"
+                    android:textColor="#FFF9FAFB"
+                    android:textSize="14.2sp" />
+            </LinearLayout>
 
             <Button
                 android:id="@+id/btn_save_test"
