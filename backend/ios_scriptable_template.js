@@ -824,10 +824,11 @@ function buildOutagePageWidget(data, conn, showDots, host, compact) {
   const widget = host || new ListWidget();
   if (!host) {
     widget.backgroundColor = new Color(BG_COLOR_PRIMARY);
-    widget.setPadding(dense ? 10 : 13, 14, dense ? 11 : 16, showDots ? 9 : 14);
+    // Симетричний вертикальний padding (12 зверху і 12 знизу, як на 1-й сторінці), щоб точки були строго по центру висоти
+    widget.setPadding(12, 14, 12, showDots ? 9 : 14);
 
     widget.refreshAfterDate = new Date(Date.now() + REFRESH_ONLINE_MINUTES * 60 * 1000);
-    configureTapAction(widget, conn, false);
+    configureTapAction(widget);
   }
 
   const outer = widget.addStack();
@@ -952,6 +953,9 @@ function buildOutagePageWidget(data, conn, showDots, host, compact) {
         cTxt.minimumScaleFactor = 0.7;
       }
       pairRow.addSpacer();
+    }
+    if (!dense && !host) {
+      mainCol.addSpacer(3);
     }
   }
 

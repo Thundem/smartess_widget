@@ -346,13 +346,12 @@
                 android:scaleType="fitXY" />
         </ViewFlipper>
 
-        <!-- Фіксовані нерухомі точки індикації сторінок (стоять на одному місці при перегортанні) -->
+        <!-- Фіксовані нерухомі точки індикації сторінок (строго по центру висоти віджета) -->
         <LinearLayout
             android:id="@+id/a0_w_29_fixed_dots_box"
             android:layout_width="24dp"
             android:layout_height="match_parent"
-            android:layout_gravity="end"
-            android:layout_marginTop="40dp"
+            android:layout_gravity="center_vertical|end"
             android:gravity="center"
             android:orientation="vertical"
             android:paddingEnd="2dp">
