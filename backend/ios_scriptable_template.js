@@ -455,9 +455,10 @@ function configureTapAction(widget) {
 }
 
 function renderServerOffIcon() {
-  const size = 120;
+  const size = 48;
   const scale = size / 24;
   const ctx = new DrawContext();
+  ctx.respectScreenScale = true;
   ctx.size = new Size(size, size);
   ctx.opaque = false;
 
@@ -492,9 +493,10 @@ function renderServerOffIcon() {
 }
 
 function renderContinuousWifiOffIcon() {
-  const size = 120;
+  const size = 48;
   const scale = size / 24;
   const ctx = new DrawContext();
+  ctx.respectScreenScale = true;
   ctx.size = new Size(size, size);
   ctx.opaque = false;
 
@@ -552,13 +554,14 @@ function renderContinuousWifiOffIcon() {
 }
 
 function renderOutageTimelineImage(intervals, isMedium, dense) {
-  const w = isMedium ? 560 : 310;
-  const h = dense ? 46 : 54;
-  const barH = dense ? 16 : 19;
-  const barY = 6;
-  const padRight = 16;
+  const w = isMedium ? 295 : 138;
+  const h = dense ? 24 : 29;
+  const barH = dense ? 8.5 : 10.5;
+  const barY = 3;
+  const padRight = 8;
 
   const ctx = new DrawContext();
+  ctx.respectScreenScale = true;
   ctx.size = new Size(w, h);
   ctx.opaque = false;
 
@@ -575,7 +578,7 @@ function renderOutageTimelineImage(intervals, isMedium, dense) {
   // Поділки 06, 12, 18
   ctx.setFillColor(new Color("#FFFFFF", 0.15));
   for (const frac of [0.25, 0.5, 0.75]) {
-    ctx.fillRect(new Rect(trackW * frac, barY + 3, 1.5, barH - 6));
+    ctx.fillRect(new Rect(trackW * frac, barY + 1.5, 1, barH - 3));
   }
 
   // Червоні відрізки відключень
@@ -585,8 +588,7 @@ function renderOutageTimelineImage(intervals, isMedium, dense) {
     const x = (startH / 24) * trackW;
 
     if (it.continues_tomorrow) {
-      // Лінія не закінчується на 00 — виходить впритул до правого краю
-      const segW = Math.max(8, w - x);
+      const segW = Math.max(5, w - x);
       const p = new Path();
       p.addRoundedRect(new Rect(x, barY, segW + barH, barH), barH / 2, barH / 2);
       ctx.setFillColor(new Color("#EF4444"));
@@ -605,18 +607,18 @@ function renderOutageTimelineImage(intervals, isMedium, dense) {
   // Маркер поточного часу
   const now = new Date();
   const nowFrac = (now.getHours() + now.getMinutes() / 60) / 24;
-  const nowX = Math.max(2, Math.min(trackW - 3, nowFrac * trackW));
+  const nowX = Math.max(1.5, Math.min(trackW - 2, nowFrac * trackW));
   ctx.setFillColor(new Color("#F9FAFB"));
-  ctx.fillRect(new Rect(nowX - 1.5, barY - 4, 3, barH + 8));
+  ctx.fillRect(new Rect(nowX - 1, barY - 2.5, 2, barH + 5));
 
   // Підписи 00  06  12  18  00
-  ctx.setFont(Font.mediumSystemFont(dense ? 13 : 14));
+  ctx.setFont(Font.mediumSystemFont(dense ? 7.5 : 8.5));
   ctx.setTextColor(new Color("#6B7280"));
   const labels = ["00", "06", "12", "18", "00"];
   for (let i = 0; i < labels.length; i++) {
     const frac = i * 0.25;
-    const lx = i === 0 ? 0 : i === 4 ? trackW - 20 : trackW * frac - 9;
-    ctx.drawText(labels[i], new Point(lx, barY + barH + 5));
+    const lx = i === 0 ? 0 : i === 4 ? trackW - 12 : trackW * frac - 5.5;
+    ctx.drawText(labels[i], new Point(lx, barY + barH + 2.5));
   }
 
   return ctx.getImage();
@@ -626,6 +628,7 @@ function renderFrostedBackground(isMedium, cachedColorHex) {
   const w = isMedium ? 360 : 170;
   const h = 170;
   const ctx = new DrawContext();
+  ctx.respectScreenScale = true;
   ctx.size = new Size(w, h);
   ctx.opaque = true;
 

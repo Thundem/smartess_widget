@@ -21,6 +21,8 @@ import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Високочіткий Canvas-рендерер сторінок віджета (Сторінка 1: Інвертор, Сторінка 2: Відключення ЛОЕ)
@@ -111,6 +113,33 @@ object WidgetPageRenderer {
     fun shouldUseCombinedLayout(context: Context, appWidgetId: Int): Boolean =
         combinedLayoutMode(context, appWidgetId) != 0
 
+    /**
+     * Обчислює повний нативний масштаб екрана (1:1 у фізичних пікселях дисплея, rawDensity),
+     * із безпечним захистом від ліміту Android AppWidgetServiceImpl (mMaxWidgetBitmapMemory = 1.5x екрана),
+     * щоб при будь-якому розмірі віджета (від 2x1 до 4x4+) текст та іконки були максимально чіткими без розмиття.
+     */
+    private fun resolveCrispRenderScale(
+        context: Context,
+        wDp: Float,
+        hDp: Float,
+        bitmapCountInUpdate: Int
+    ): Float {
+        val dm = context.resources.displayMetrics
+        val rawDensity = dm.density.coerceAtLeast(1f)
+        val screenPixels = max(320L * 480L, dm.widthPixels.toLong() * dm.heightPixels.toLong())
+        // Виділяємо до ~1.05 площі екрана сумарно на всі сторінки у RemoteViews (ліміт системи = 1.50 площі екрана)
+        val maxPixelsPerBitmap = (screenPixels * 1.05 / max(1, bitmapCountInUpdate)).toLong()
+        val areaDp = max(1f, wDp * hDp)
+        val maxSafeScale = sqrt(maxPixelsPerBitmap.toDouble() / areaDp.toDouble()).toFloat()
+        return min(rawDensity, maxSafeScale).coerceAtLeast(1f)
+    }
+
+    private fun createCrispTextPaint(): TextPaint {
+        return TextPaint(
+            Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG
+        )
+    }
+
     fun renderCombinedBitmap(
         context: Context,
         appWidgetId: Int,
@@ -119,11 +148,10 @@ object WidgetPageRenderer {
         isRefreshing: Boolean = false
     ): Bitmap {
         val (wDp, hDp) = resolveWidgetCurrentDp(context, appWidgetId)
-        val rawDensity = context.resources.displayMetrics.density
-        val s = min(rawDensity, 580f / max(160f, wDp))
+        val s = resolveCrispRenderScale(context, wDp, hDp, bitmapCountInUpdate = 1)
         val horizontal = combinedLayoutMode(context, appWidgetId) == 2
-        val w = max(200, (wDp * s).toInt())
-        val h = max(if (horizontal) 96 else 260, (hDp * s).toInt())
+        val w = max(200, (wDp * s).roundToInt())
+        val h = max(if (horizontal) 96 else 260, (hDp * s).roundToInt())
 
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -232,11 +260,10 @@ object WidgetPageRenderer {
         reserveRightDotsSpace: Boolean = true
     ): Bitmap {
         val (wDp, hDp) = resolveWidgetCurrentDp(context, appWidgetId)
-        val rawDensity = context.resources.displayMetrics.density
-        val s = min(rawDensity, 440f / max(160f, wDp))
+        val s = resolveCrispRenderScale(context, wDp, hDp, bitmapCountInUpdate = 2)
 
-        val w = max(160, (wDp * s).toInt())
-        val h = max(92, (hDp * s).toInt())
+        val w = max(160, (wDp * s).roundToInt())
+        val h = max(92, (hDp * s).roundToInt())
 
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -272,23 +299,22 @@ object WidgetPageRenderer {
     }
 
     /**
-     * Прозорий спейсер у реальних пікселях екрана (висота віджета + 26dp порогу свайпу),
-     * щоб у стані спокою ListView ніколи не підвантажував сусідній елемент-тригер.
+     * Прозорий спейсер у форматі ALPHA_8 (1 байт/піксель — у 4 рази легший за ARGB_8888),
+     * щоб залишити весь бюджет пам'яті під максимальну Retina/FullHD-чіткість видимих сторінок.
      */
     fun renderSensorRestSpacerBitmap(context: Context, appWidgetId: Int): Bitmap {
         val (wDp, hDp) = resolveWidgetCurrentDp(context, appWidgetId)
         val density = context.resources.displayMetrics.density.coerceIn(1f, 3.5f)
         val sensorWidthDp = max(80f, wDp - 24f)
-        // Висота зони сенсора = (hDp - 38dp шапки) + 22dp порогу свайпу
         val sensorBodyDp = max(60f, (hDp - 38f) + 22f)
-        val sensorWidthPx = max(140, (sensorWidthDp * density).toInt())
-        val sensorHeightPx = max(110, (sensorBodyDp * density).toInt())
-        return Bitmap.createBitmap(sensorWidthPx, sensorHeightPx, Bitmap.Config.ARGB_8888)
+        val sensorWidthPx = max(140, (sensorWidthDp * density).roundToInt())
+        val sensorHeightPx = max(110, (sensorBodyDp * density).roundToInt())
+        return Bitmap.createBitmap(sensorWidthPx, sensorHeightPx, Bitmap.Config.ALPHA_8)
     }
 
-    /** Короткий прозорий елемент-тригер за межами екрана, що з'являється лише при реальному свайпі. */
+    /** Короткий прозорий елемент-тригер за межами екрана (ALPHA_8). */
     fun renderSensorTriggerSpacerBitmap(): Bitmap {
-        return Bitmap.createBitmap(240, 64, Bitmap.Config.ARGB_8888)
+        return Bitmap.createBitmap(240, 64, Bitmap.Config.ALPHA_8)
     }
 
     private fun drawPageDots(canvas: Canvas, w: Float, h: Float, s: Float, activeIndex: Int) {
@@ -322,8 +348,8 @@ object WidgetPageRenderer {
         showGear: Boolean,
         isRefreshing: Boolean
     ) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val tp = createCrispTextPaint()
 
         val compactH = h < 138f * s
         val padL = (if (w < 195f * s) 11f else 15f) * s
@@ -446,8 +472,8 @@ object WidgetPageRenderer {
         showGear: Boolean = true,
         isRefreshing: Boolean = false
     ) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val tp = createCrispTextPaint()
 
         val slots = schedule?.intervals ?: emptyList()
         val compactH = h < 140f * s
