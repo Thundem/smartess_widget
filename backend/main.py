@@ -1258,24 +1258,26 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
     }
 
     // Вертикальний свайп на веб-панелі (активний тільки якщо вибрано групу)
-    let down = false, sy = 0, delta = 0;
+    let down = false, sx = 0, sy = 0, delta = 0, maxMove = 0;
     viewport.addEventListener('pointerdown', e => {
       if (!getSavedGroup() || e.target.classList.contains('p-dot')) return;
-      down = true; sy = e.clientY; delta = 0;
+      down = true; sx = e.clientX; sy = e.clientY; delta = 0; maxMove = 0;
       track.classList.add('dragging');
       viewport.setPointerCapture(e.pointerId);
     });
     viewport.addEventListener('pointermove', e => {
       if (!down || !getSavedGroup()) return;
-      const raw = e.clientY - sy;
-      delta = ((activePage === 0 && raw > 0) || (activePage === 1 && raw < 0)) ? raw * 0.28 : raw;
+      const rawX = e.clientX - sx;
+      const rawY = e.clientY - sy;
+      maxMove = Math.max(maxMove, Math.hypot(rawX, rawY));
+      delta = ((activePage === 0 && rawY > 0) || (activePage === 1 && rawY < 0)) ? rawY * 0.28 : rawY;
       applySlide(delta);
     });
     function finishDrag() {
       if (!down) return;
       down = false;
       track.classList.remove('dragging');
-      if (Math.abs(delta) < 5) {
+      if (maxMove < 6) {
         applySlide(0);
         loadStatus(true);
         return;

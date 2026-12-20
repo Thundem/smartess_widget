@@ -278,8 +278,11 @@ object WidgetPageRenderer {
     fun renderSensorRestSpacerBitmap(context: Context, appWidgetId: Int): Bitmap {
         val (wDp, hDp) = resolveWidgetCurrentDp(context, appWidgetId)
         val density = context.resources.displayMetrics.density.coerceIn(1f, 3.5f)
-        val sensorWidthPx = max(180, ((wDp - 24f) * density).toInt())
-        val sensorHeightPx = max(160, ((hDp + 26f) * density).toInt())
+        val sensorWidthDp = max(80f, wDp - 24f)
+        // Висота зони сенсора = (hDp - 38dp шапки) + 22dp порогу свайпу
+        val sensorBodyDp = max(60f, (hDp - 38f) + 22f)
+        val sensorWidthPx = max(140, (sensorWidthDp * density).toInt())
+        val sensorHeightPx = max(110, (sensorBodyDp * density).toInt())
         return Bitmap.createBitmap(sensorWidthPx, sensorHeightPx, Bitmap.Config.ARGB_8888)
     }
 
@@ -450,8 +453,9 @@ object WidgetPageRenderer {
         val compactH = h < 140f * s
         val dense = slots.size > 2 || compactH
 
-        val padL = (if (w < 195f * s) 11f else 16f) * s
-        val padR = (if (showDots || reserveDotsSpace) 23f else if (w < 195f * s) 11f else 16f) * s
+        val narrowPane = w < 185f * s
+        val padL = (if (narrowPane) 9.5f else if (w < 195f * s) 11f else 16f) * s
+        val padR = (if (showDots || reserveDotsSpace) 23f else if (narrowPane) 9.5f else if (w < 195f * s) 11f else 16f) * s
         val padT = (if (compactH) 8f else if (dense) 12f else 15f) * s
         val padB = (if (compactH) 9f else if (dense) 13f else 19f) * s
         val contentW = max(60f, w - padL - padR)
@@ -544,17 +548,17 @@ object WidgetPageRenderer {
                     isRefreshing || schedule == null -> "Оновлення графіка..."
                     else -> "Сьогодні відключень немає"
                 }
-                tp.textSize = (if (w < 195f * s) 11.5f else 13.5f) * s
+                tp.textSize = (if (narrowPane) 10.2f else if (w < 195f * s) 11.5f else 13.5f) * s
                 tp.color = Color.parseColor("#ECFDF5")
-                val msgFit = TextUtils.ellipsize(msg, tp, contentW - 14f * s, TextUtils.TruncateAt.END).toString()
+                val msgFit = TextUtils.ellipsize(msg, tp, contentW - 10f * s, TextUtils.TruncateAt.END).toString()
                 val msgW = tp.measureText(msgFit)
                 canvas.drawText(msgFit, cx - msgW / 2f, cy + 9f * s, tp)
 
                 tp.typeface = Typeface.DEFAULT
-                tp.textSize = (if (w < 195f * s) 9.8f else 10.8f) * s
+                tp.textSize = (if (narrowPane) 9.0f else if (w < 195f * s) 9.8f else 10.8f) * s
                 tp.color = Color.parseColor("#9CA3AF")
                 val sub = "Електроенергія є весь день"
-                val subFit = TextUtils.ellipsize(sub, tp, contentW - 14f * s, TextUtils.TruncateAt.END).toString()
+                val subFit = TextUtils.ellipsize(sub, tp, contentW - 10f * s, TextUtils.TruncateAt.END).toString()
                 val subW = tp.measureText(subFit)
                 canvas.drawText(subFit, cx - subW / 2f, cy + 25f * s, tp)
             } else {

@@ -374,11 +374,12 @@
         </LinearLayout>
     </FrameLayout>
 
-    <!-- ШАР 1Б-СЕНСОР ВГОРУ: Прозорий сенсор свайпу вгору (активний на 1-й сторінці) -->
+    <!-- ШАР 1Б-СЕНСОР ВГОРУ: Прозорий сенсор свайпу вгору (нижче шапки, без кліку оновлення при протягуванні) -->
     <ListView
         android:id="@+id/a0_w_19_pager_list"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:layout_marginTop="38dp"
         android:layout_marginEnd="24dp"
         android:alpha="0.01"
         android:divider="@null"
@@ -388,11 +389,12 @@
         android:stackFromBottom="false"
         android:visibility="gone" />
 
-    <!-- ШАР 1Б-СЕНСОР ВНИЗ: Прозорий сенсор свайпу вниз (активний на 2-й сторінці) -->
+    <!-- ШАР 1Б-СЕНСОР ВНИЗ: Прозорий сенсор свайпу вниз (нижче шапки, активний на 2-й сторінці) -->
     <ListView
         android:id="@+id/a0_w_32_sensor_down"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:layout_marginTop="38dp"
         android:layout_marginEnd="24dp"
         android:alpha="0.01"
         android:divider="@null"
@@ -400,6 +402,15 @@
         android:overScrollMode="never"
         android:scrollbars="none"
         android:stackFromBottom="true"
+        android:visibility="gone" />
+
+    <!-- Верхня зона чистого тапу по заголовку для ручного оновлення (протягування по плитках більше не викликає оновлення) -->
+    <FrameLayout
+        android:id="@+id/a0_w_33_header_refresh"
+        android:layout_width="match_parent"
+        android:layout_height="38dp"
+        android:layout_gravity="top"
+        android:layout_marginEnd="44dp"
         android:visibility="gone" />
 
     <!-- ШАР 1В: обидві сторінки на одному високому віджеті (без свайпу і без точок) -->

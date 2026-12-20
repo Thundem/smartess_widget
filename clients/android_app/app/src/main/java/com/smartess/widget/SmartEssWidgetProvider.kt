@@ -9,6 +9,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
@@ -39,6 +40,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         cancelFiveMinuteAlarm(context)
         widgetModes.clear()
         armedSensorTokens.clear()
+        cachedFlipperBitmaps.clear()
     }
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
@@ -47,6 +49,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             widgetModes.remove(id)
             activePagerPages.remove(id)
             armedSensorTokens.remove(id)
+            cachedFlipperBitmaps.remove(id)
         }
     }
 
@@ -70,8 +73,8 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         newOptions: Bundle
     ) {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
-        // При зміні розміру очищуємо режим, щоб шари перемкнулися без накладань і під новий розмір
         widgetModes.remove(appWidgetId)
+        cachedFlipperBitmaps.remove(appWidgetId)
         val pending = goAsync()
         scheduler.execute {
             try {
@@ -150,19 +153,6 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                             }
                         }
                     }
-                    else -> {
-                        // Тап по картці оновлює дані і ЗАЛИШАЄТЬСЯ на поточній сторінці (не скидає на 1-шу!)
-                        val tappedPage = intent.getIntExtra(EXTRA_ACTIVE_PAGE, -1)
-                        if (wId != AppWidgetManager.INVALID_APPWIDGET_ID && tappedPage in 0..1) {
-                            activePagerPages[wId] = tappedPage
-                        }
-                        refreshAllWidgetsAsync(
-                            context,
-                            forceRefresh = true,
-                            showLoadingHint = true,
-                            pendingResult = goAsync()
-                        )
-                    }
                 }
                 return
             }
@@ -175,6 +165,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_BOOT_COMPLETED -> {
                 widgetModes.clear()
+                cachedFlipperBitmaps.clear()
                 StatusRepository.loadCachedStatus(context, markStale = false)?.let { cached ->
                     renderStatusToWidgets(context, cached, forceFullRebind = true)
                 }
@@ -195,7 +186,6 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
 
         const val EXTRA_CLICK_TARGET = "click_target"
         const val EXTRA_NEXT_PAGE = "next_page"
-        const val EXTRA_ACTIVE_PAGE = "active_page"
         const val EXTRA_SENSOR_DIRECTION = "sensor_direction"
         const val EXTRA_SENSOR_TOKEN = "sensor_token"
 
@@ -205,7 +195,6 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         private const val MODE_COMBINED_VERT = 4
         private const val MODE_COMBINED_HORIZ = 5
         private const val MODE_SERVER_DOWN = 6
-        private const val SENSOR_SETTLE_COOLDOWN_MS = 650L
 
         @Volatile
         var lastPinCallbackAtMs: Long = 0L
@@ -219,7 +208,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         private val widgetModes = ConcurrentHashMap<Int, Int>()
         private val activePagerPages = ConcurrentHashMap<Int, Int>()
         private val armedSensorTokens = ConcurrentHashMap<Int, Long>()
-        private val sensorArmedAfterMs = ConcurrentHashMap<Int, Long>()
+        private val cachedFlipperBitmaps = ConcurrentHashMap<Int, Pair<Bitmap, Bitmap>>()
         private val tokenCounter = AtomicLong(SystemClock.elapsedRealtime())
 
         @Volatile
@@ -239,7 +228,6 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         private fun issueNewSensorToken(widgetId: Int): Long {
             val tok = tokenCounter.incrementAndGet()
             armedSensorTokens[widgetId] = tok
-            sensorArmedAfterMs[widgetId] = SystemClock.elapsedRealtime() + SENSOR_SETTLE_COOLDOWN_MS
             return tok
         }
 
@@ -264,7 +252,44 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         }
 
         /**
-         * Викликається із SwipeSensorProvider у момент, коли палець свайпає вгору (targetPage=1) або вниз (targetPage=0).
+         * Елемент спокою для прозорого сенсора свайпу — БЕЗ жодного click-інтенту,
+         * щоб натискання і протягування пальця в будь-яку сторону НЕ викликало небажане оновлення!
+         */
+        fun buildRestSensorItemViews(context: Context, widgetId: Int): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.item_widget_page)
+            views.setImageViewBitmap(
+                R.id.page_card_img,
+                WidgetPageRenderer.renderSensorRestSpacerBitmap(context, widgetId)
+            )
+            views.setImageViewBitmap(R.id.page_swipe_probe, null)
+            return views
+        }
+
+        /**
+         * Тригерний елемент за межами видимої області, який спрацьовує лише під час свайпу.
+         */
+        fun buildTriggerSensorItemViews(
+            context: Context,
+            widgetId: Int,
+            targetPage: Int,
+            token: Long
+        ): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.item_widget_page)
+            views.setImageViewBitmap(
+                R.id.page_card_img,
+                WidgetPageRenderer.renderSensorTriggerSpacerBitmap()
+            )
+            val triggerUri = Uri.parse(
+                "content://${SwipeSensorProvider.AUTHORITY}/flip/$widgetId/$targetPage/$token"
+            )
+            grantSwipeUriToLaunchers(context, triggerUri)
+            views.setImageViewUri(R.id.page_swipe_probe, triggerUri)
+            return views
+        }
+
+        /**
+         * Викликається із SwipeSensorProvider у момент вертикального свайпу.
+         * Жодних «сліпих» часових дропів токена немає, тому свайп НІКОЛИ не зависає після швидких перегортань!
          */
         fun onSwipeSensorTriggered(
             context: Context,
@@ -273,11 +298,6 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             token: Long
         ) {
             if (targetPage !in 0..1) return
-            // Жорсткий захист від автоперегортання під час прив'язки адаптера / верстки лаунчером:
-            val armedAt = sensorArmedAfterMs[widgetId] ?: Long.MAX_VALUE
-            if (SystemClock.elapsedRealtime() < armedAt) return
-
-            // Атомарно перевіряємо й гасимо токен, щоб один свайп спрацьовував рівно 1 раз
             if (!armedSensorTokens.remove(widgetId, token)) return
 
             scheduler.execute {
@@ -286,45 +306,83 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         }
 
         /**
-         * Миттєво перемальовує сторінку у ViewFlipper із анімацією виїзду знизу (0->1) або зверху (1->0),
-         * оновлює нерухомі точки справа та взводить прозорий сенсор протилежного напрямку.
+         * Повне атомарне оновлення стану ViewFlipper + нерухомих точок + свіжого прозорого сенсора:
+         * - Використовує updateAppWidget (а не нескінченне накопичення partiallyUpdateAppWidget);
+         * - Зберігає анімацію перегортання ViewFlipper (знизу-вгору для 0->1, зверху-вниз для 1->0);
+         * - Скидає неактивний сенсор у стан із 1 елементом (mFirstPosition = 0), тому свайп ніколи не блокується.
          */
         fun animateFlipToPage(context: Context, widgetId: Int, targetPage: Int) {
             val clampedTarget = targetPage.coerceIn(0, 1)
-            val currentPage = activePagerPages[widgetId] ?: 0
-            activePagerPages[widgetId] = clampedTarget
-            val newToken = issueNewSensorToken(widgetId)
-            val manager = AppWidgetManager.getInstance(context)
+            val cfg = StatusRepository.loadSettings(context)
+            val data = latestRenderedStatus
+                ?: StatusRepository.loadCachedStatus(context, markStale = false)
+                ?: StatusRepository.fetchStatus(context, forceRefresh = false)
 
-            // Якщо віджет ще не був у режимі пейджера — робимо повну ініціалізацію
-            if (widgetModes[widgetId] != MODE_PAGER) {
-                val data = latestRenderedStatus
-                    ?: StatusRepository.loadCachedStatus(context, markStale = false)
-                    ?: StatusRepository.fetchStatus(context, forceRefresh = false)
+            if (widgetModes[widgetId] != MODE_PAGER || cfg.loeGroup.isEmpty()) {
+                activePagerPages[widgetId] = clampedTarget
                 renderStatusToWidgets(context, data, forceFullRebind = true)
                 return
             }
 
-            val rv = RemoteViews(context.packageName, R.layout.a0_widget_card)
-            if (clampedTarget != currentPage) {
-                if (clampedTarget == 1) {
-                    // Свайп ВГОРУ: Сторінка 1 від'їжджає вгору, Сторінка 2 виїжджає знизу
-                    rv.setViewVisibility(R.id.a0_w_26_flipper_down, View.GONE)
-                    rv.setViewVisibility(R.id.a0_w_23_flipper_up, View.VISIBLE)
-                    rv.setDisplayedChild(R.id.a0_w_23_flipper_up, 1)
-                    rv.setDisplayedChild(R.id.a0_w_26_flipper_down, 1)
-                } else {
-                    // Свайп ВНИЗ: Сторінка 2 від'їжджає вниз, Сторінка 1 повертається зверху
-                    rv.setViewVisibility(R.id.a0_w_23_flipper_up, View.GONE)
-                    rv.setViewVisibility(R.id.a0_w_26_flipper_down, View.VISIBLE)
-                    rv.setDisplayedChild(R.id.a0_w_26_flipper_down, 0)
-                    rv.setDisplayedChild(R.id.a0_w_23_flipper_up, 0)
-                }
+            activePagerPages[widgetId] = clampedTarget
+            val newToken = issueNewSensorToken(widgetId)
+            val manager = AppWidgetManager.getInstance(context)
+            val settingsPi = buildSettingsPendingIntent(context)
+            val refreshPi = buildRefreshPendingIntent(context)
+
+            val (bmp0, bmp1) = cachedFlipperBitmaps[widgetId] ?: renderAndCacheFlipperBitmaps(
+                context = context,
+                widgetId = widgetId,
+                data = data,
+                loeGroup = cfg.loeGroup,
+                isRefreshing = false
+            )
+
+            val views = RemoteViews(context.packageName, R.layout.a0_widget_card)
+            // Приховуємо лише неактивні шари (НЕ ховаємо a0_w_22_flipper_box, щоб не переривати анімацію!)
+            views.setViewVisibility(R.id.a0_w_02_normal_content, View.GONE)
+            views.setViewVisibility(R.id.a0_w_20_combined_img, View.GONE)
+            views.setViewVisibility(R.id.a0_w_13_offline_overlay, View.GONE)
+            views.setViewVisibility(R.id.a0_w_22_flipper_box, View.VISIBLE)
+            views.setViewVisibility(R.id.a0_w_21_combined_settings, View.VISIBLE)
+            views.setViewVisibility(R.id.a0_w_33_header_refresh, View.VISIBLE)
+            views.setInt(R.id.a0_w_01_root, "setBackgroundResource", R.drawable.widget_bg)
+
+            views.setImageViewBitmap(R.id.a0_w_24_up_page0, bmp0)
+            views.setImageViewBitmap(R.id.a0_w_25_up_page1, bmp1)
+            views.setImageViewBitmap(R.id.a0_w_27_down_page0, bmp0)
+            views.setImageViewBitmap(R.id.a0_w_28_down_page1, bmp1)
+
+            if (clampedTarget == 1) {
+                // Свайп ВГОРУ: Сторінка 2 виїжджає знизу
+                views.setViewVisibility(R.id.a0_w_26_flipper_down, View.GONE)
+                views.setViewVisibility(R.id.a0_w_23_flipper_up, View.VISIBLE)
+                views.setDisplayedChild(R.id.a0_w_23_flipper_up, 1)
+                views.setDisplayedChild(R.id.a0_w_26_flipper_down, 1)
+            } else {
+                // Свайп ВНИЗ: Сторінка 1 повертається зверху
+                views.setViewVisibility(R.id.a0_w_23_flipper_up, View.GONE)
+                views.setViewVisibility(R.id.a0_w_26_flipper_down, View.VISIBLE)
+                views.setDisplayedChild(R.id.a0_w_26_flipper_down, 0)
+                views.setDisplayedChild(R.id.a0_w_23_flipper_up, 0)
             }
 
-            applyFixedDotsColors(rv, activePage = clampedTarget)
-            bindActiveSwipeSensor(context, rv, widgetId, activePage = clampedTarget, token = newToken)
-            manager.partiallyUpdateAppWidget(widgetId, rv)
+            applyFixedDotsColors(views, activePage = clampedTarget)
+            views.setOnClickPendingIntent(
+                R.id.a0_w_29_fixed_dots_box,
+                buildDotsTogglePendingIntent(context, widgetId)
+            )
+            views.setOnClickPendingIntent(R.id.a0_w_21_combined_settings, settingsPi)
+            views.setOnClickPendingIntent(R.id.a0_w_33_header_refresh, refreshPi)
+
+            bindActiveSwipeSensor(
+                context = context,
+                views = views,
+                widgetId = widgetId,
+                activePage = clampedTarget,
+                token = newToken
+            )
+            manager.updateAppWidget(widgetId, views)
         }
 
         private fun applyFixedDotsColors(views: RemoteViews, activePage: Int) {
@@ -363,23 +421,64 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             activePage: Int,
             token: Long
         ) {
-            val clickTemplate = buildPagerClickTemplate(context, widgetId)
-            if (activePage == 0) {
-                views.setViewVisibility(R.id.a0_w_32_sensor_down, View.GONE)
-                views.setViewVisibility(R.id.a0_w_19_pager_list, View.VISIBLE)
-                views.setRemoteAdapter(
-                    R.id.a0_w_19_pager_list,
-                    buildSensorServiceIntent(context, widgetId, direction = "up", token = token)
-                )
-                views.setPendingIntentTemplate(R.id.a0_w_19_pager_list, clickTemplate)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val restViews = buildRestSensorItemViews(context, widgetId)
+                val resetSingleCollection = RemoteViews.RemoteCollectionItems.Builder()
+                    .setHasStableIds(false)
+                    .setViewTypeCount(1)
+                    .addItem(0L, restViews)
+                    .build()
+
+                if (activePage == 0) {
+                    // Активний сенсор ВГОРУ (позиція 0 = спокій зверху, позиція 1 = тригер знизу)
+                    val triggerUp = buildTriggerSensorItemViews(context, widgetId, targetPage = 1, token = token)
+                    val upItems = RemoteViews.RemoteCollectionItems.Builder()
+                        .setHasStableIds(false)
+                        .setViewTypeCount(1)
+                        .addItem(0L, restViews)
+                        .addItem(1L, triggerUp)
+                        .build()
+
+                    views.setViewVisibility(R.id.a0_w_32_sensor_down, View.GONE)
+                    views.setRemoteAdapter(R.id.a0_w_32_sensor_down, resetSingleCollection)
+
+                    views.setViewVisibility(R.id.a0_w_19_pager_list, View.VISIBLE)
+                    views.setRemoteAdapter(R.id.a0_w_19_pager_list, upItems)
+                    views.setScrollPosition(R.id.a0_w_19_pager_list, 0)
+                } else {
+                    // Активний сенсор ВНИЗ із stackFromBottom="true" (позиція 1 = спокій знизу, позиція 0 = тригер зверху)
+                    val triggerDown = buildTriggerSensorItemViews(context, widgetId, targetPage = 0, token = token)
+                    val downItems = RemoteViews.RemoteCollectionItems.Builder()
+                        .setHasStableIds(false)
+                        .setViewTypeCount(1)
+                        .addItem(0L, triggerDown)
+                        .addItem(1L, restViews)
+                        .build()
+
+                    views.setViewVisibility(R.id.a0_w_19_pager_list, View.GONE)
+                    views.setRemoteAdapter(R.id.a0_w_19_pager_list, resetSingleCollection)
+
+                    views.setViewVisibility(R.id.a0_w_32_sensor_down, View.VISIBLE)
+                    views.setRemoteAdapter(R.id.a0_w_32_sensor_down, downItems)
+                    views.setScrollPosition(R.id.a0_w_32_sensor_down, 1)
+                }
             } else {
-                views.setViewVisibility(R.id.a0_w_19_pager_list, View.GONE)
-                views.setViewVisibility(R.id.a0_w_32_sensor_down, View.VISIBLE)
-                views.setRemoteAdapter(
-                    R.id.a0_w_32_sensor_down,
-                    buildSensorServiceIntent(context, widgetId, direction = "down", token = token)
-                )
-                views.setPendingIntentTemplate(R.id.a0_w_32_sensor_down, clickTemplate)
+                // Резервна гілка для Android 8–11 (API 26–30)
+                if (activePage == 0) {
+                    views.setViewVisibility(R.id.a0_w_32_sensor_down, View.GONE)
+                    views.setViewVisibility(R.id.a0_w_19_pager_list, View.VISIBLE)
+                    views.setRemoteAdapter(
+                        R.id.a0_w_19_pager_list,
+                        buildSensorServiceIntent(context, widgetId, direction = "up", token = token)
+                    )
+                } else {
+                    views.setViewVisibility(R.id.a0_w_19_pager_list, View.GONE)
+                    views.setViewVisibility(R.id.a0_w_32_sensor_down, View.VISIBLE)
+                    views.setRemoteAdapter(
+                        R.id.a0_w_32_sensor_down,
+                        buildSensorServiceIntent(context, widgetId, direction = "down", token = token)
+                    )
+                }
             }
         }
 
@@ -539,24 +638,6 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             )
         }
 
-        private fun buildPagerClickTemplate(context: Context, widgetId: Int): PendingIntent {
-            val intent = Intent(context, SmartEssWidgetProvider::class.java).apply {
-                action = ACTION_PAGER_CLICK
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-            }
-            val mutabilityFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                PendingIntent.FLAG_MUTABLE
-            } else {
-                0
-            }
-            return PendingIntent.getBroadcast(
-                context,
-                4000 + widgetId,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or mutabilityFlag
-            )
-        }
-
         fun buildPinSuccessCallback(context: Context): PendingIntent {
             val intent = Intent(context, SmartEssWidgetProvider::class.java).apply {
                 action = ACTION_PIN_SUCCESS
@@ -582,6 +663,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             views.setViewVisibility(R.id.a0_w_22_flipper_box, View.GONE)
             views.setViewVisibility(R.id.a0_w_19_pager_list, View.GONE)
             views.setViewVisibility(R.id.a0_w_32_sensor_down, View.GONE)
+            views.setViewVisibility(R.id.a0_w_33_header_refresh, View.GONE)
             views.setViewVisibility(R.id.a0_w_20_combined_img, View.GONE)
             views.setViewVisibility(R.id.a0_w_21_combined_settings, View.GONE)
             views.setViewVisibility(R.id.a0_w_13_offline_overlay, View.GONE)
@@ -590,14 +672,13 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             views.setInt(R.id.a0_w_01_root, "setBackgroundResource", R.drawable.widget_bg)
         }
 
-        private fun setFlipperPageBitmaps(
+        private fun renderAndCacheFlipperBitmaps(
             context: Context,
-            views: RemoteViews,
             widgetId: Int,
             data: InverterStatus,
             loeGroup: String,
             isRefreshing: Boolean
-        ) {
+        ): Pair<Bitmap, Bitmap> {
             val bmp0 = WidgetPageRenderer.renderPageBitmap(
                 context = context,
                 appWidgetId = widgetId,
@@ -618,7 +699,27 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                 drawEmbeddedDots = false,
                 reserveRightDotsSpace = true
             )
-            // Передаємо ті самі посилання bmp0 та bmp1 в обидва ViewFlipper (BitmapCache серіалізує кожен лише 1 раз)
+            if (!isRefreshing) {
+                cachedFlipperBitmaps[widgetId] = bmp0 to bmp1
+            }
+            return bmp0 to bmp1
+        }
+
+        private fun setFlipperPageBitmaps(
+            context: Context,
+            views: RemoteViews,
+            widgetId: Int,
+            data: InverterStatus,
+            loeGroup: String,
+            isRefreshing: Boolean
+        ) {
+            val (bmp0, bmp1) = renderAndCacheFlipperBitmaps(
+                context = context,
+                widgetId = widgetId,
+                data = data,
+                loeGroup = loeGroup,
+                isRefreshing = isRefreshing
+            )
             views.setImageViewBitmap(R.id.a0_w_24_up_page0, bmp0)
             views.setImageViewBitmap(R.id.a0_w_25_up_page1, bmp1)
             views.setImageViewBitmap(R.id.a0_w_27_down_page0, bmp0)
@@ -733,13 +834,14 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                     MODE_COMBINED_VERT, MODE_COMBINED_HORIZ -> {
                         views.setViewVisibility(R.id.a0_w_20_combined_img, View.VISIBLE)
                         views.setViewVisibility(R.id.a0_w_21_combined_settings, View.VISIBLE)
+                        views.setViewVisibility(R.id.a0_w_33_header_refresh, View.VISIBLE)
                         views.setImageViewBitmap(
                             R.id.a0_w_20_combined_img,
                             WidgetPageRenderer.renderCombinedBitmap(
                                 context, widgetId, data, cfg.loeGroup, isRefreshingOverlayActive
                             )
                         )
-                        views.setOnClickPendingIntent(R.id.a0_w_01_root, refreshPi)
+                        views.setOnClickPendingIntent(R.id.a0_w_33_header_refresh, refreshPi)
                         views.setOnClickPendingIntent(R.id.a0_w_21_combined_settings, settingsPi)
                         manager.updateAppWidget(widgetId, views)
                     }
@@ -750,6 +852,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
 
                         views.setViewVisibility(R.id.a0_w_22_flipper_box, View.VISIBLE)
                         views.setViewVisibility(R.id.a0_w_21_combined_settings, View.VISIBLE)
+                        views.setViewVisibility(R.id.a0_w_33_header_refresh, View.VISIBLE)
                         setFlipperPageBitmaps(
                             context = context,
                             views = views,
@@ -759,7 +862,6 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                             isRefreshing = isRefreshingOverlayActive
                         )
 
-                        // Ініціалізуємо обидва ViewFlipper на поточній сторінці (скидає mFirstTime для миттєвої 1-ї анімації)
                         views.setViewVisibility(
                             R.id.a0_w_23_flipper_up,
                             if (currentPage == 0) View.VISIBLE else View.GONE
@@ -777,6 +879,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                             buildDotsTogglePendingIntent(context, widgetId)
                         )
                         views.setOnClickPendingIntent(R.id.a0_w_21_combined_settings, settingsPi)
+                        views.setOnClickPendingIntent(R.id.a0_w_33_header_refresh, refreshPi)
 
                         bindActiveSwipeSensor(
                             context = context,
@@ -813,7 +916,9 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                             views.setTextViewText(R.id.a0_w_10_tile_battery, data.formatBatteryText())
                             views.setTextViewText(R.id.a0_w_11_tile_grid, gridText)
                             views.setTextViewText(R.id.a0_w_12_tile_pv, "☀️ ${data.pvW} Вт")
-                            views.setOnClickPendingIntent(R.id.a0_w_01_root, refreshPi)
+                            views.setViewVisibility(R.id.a0_w_33_header_refresh, View.VISIBLE)
+                            views.setOnClickPendingIntent(R.id.a0_w_33_header_refresh, refreshPi)
+                            views.setOnClickPendingIntent(R.id.a0_w_01_root, null)
                         }
                         views.setOnClickPendingIntent(R.id.a0_w_08_btn_settings, settingsPi)
                         manager.updateAppWidget(widgetId, views)
@@ -873,6 +978,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
 
         fun triggerImmediateUpdate(context: Context, forceRefresh: Boolean = true) {
             widgetModes.clear()
+            cachedFlipperBitmaps.clear()
             refreshAllWidgetsAsync(
                 context.applicationContext,
                 forceRefresh = forceRefresh,
