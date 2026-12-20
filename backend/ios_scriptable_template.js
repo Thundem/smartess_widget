@@ -26,7 +26,7 @@ const PREFILLED_LOE_GROUP = ""; // Напр. "2.1" або "" (якщо граф�
 
 const GITHUB_RAW_SCRIPT_URL =
   "https://raw.githubusercontent.com/Thundem/smartess_widget/main/clients/ios_scriptable.js";
-const SCRIPT_VERSION = "1.8.0";
+const SCRIPT_VERSION = "1.9.0";
 
 const REQUEST_TIMEOUT_SECONDS = 12;
 const REFRESH_ONLINE_MINUTES = 5;
@@ -318,6 +318,17 @@ function readLocalCache(conn) {
   return null;
 }
 
+async function checkAppleInternetConnectivity() {
+  try {
+    const probe = new Request("https://captive.apple.com/hotspot-detect.html");
+    probe.timeoutInterval = 2.5;
+    await probe.loadString();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 async function fetchStatus(conn, forceRefresh = false) {
   const qs = [];
   if (forceRefresh) qs.push("refresh=true");
@@ -345,6 +356,7 @@ async function fetchStatus(conn, forceRefresh = false) {
       const hh = String(now.getHours()).padStart(2, "0");
       const mm = String(now.getMinutes()).padStart(2, "0");
       data.network_disconnected = false;
+      data.server_unreachable = false;
       data._client_sync_hhmm = `${hh}:${mm}`;
       saveLocalCache(conn, data);
       return data;
@@ -352,9 +364,33 @@ async function fetchStatus(conn, forceRefresh = false) {
     throw new Error("Некоректний формат JSON");
   } catch (_) {
     const cached = readLocalCache(conn) || {};
+    const statusCode = req.response ? Number(req.response.statusCode || 0) : 0;
+    if (statusCode >= 400) {
+      return {
+        ...cached,
+        network_disconnected: false,
+        server_unreachable: true,
+        server_error_detail:
+          statusCode === 404
+            ? "Перевірте адресу сервера (помилка 404)"
+            : `Сервер тимчасово недоступний (HTTP ${statusCode})`,
+        is_stale: true,
+      };
+    }
+    const hasInternet = await checkAppleInternetConnectivity();
+    if (hasInternet) {
+      return {
+        ...cached,
+        network_disconnected: false,
+        server_unreachable: true,
+        server_error_detail: "Сервер тимчасово недоступний або прокидається",
+        is_stale: true,
+      };
+    }
     return {
       ...cached,
       network_disconnected: true,
+      server_unreachable: false,
       is_stale: true,
     };
   }
@@ -382,6 +418,43 @@ function configureTapAction(widget) {
   // Тап по основній області віджета оновлює дані і ЗАЛИШАЄТЬСЯ на поточній сторінці (не перекидає на 1-шу)
   const scriptName = encodeURIComponent(Script.name());
   widget.url = `scriptable:///run/${scriptName}?refresh=1`;
+}
+
+function renderServerOffIcon() {
+  const size = 120;
+  const scale = size / 24;
+  const ctx = new DrawContext();
+  ctx.size = new Size(size, size);
+  ctx.opaque = false;
+
+  ctx.setStrokeColor(new Color("#F9FAFB", 0.95));
+  ctx.setLineWidth(1.9 * scale);
+
+  const boxes = [
+    new Rect(2.2 * scale, 4.5 * scale, 19.6 * scale, 6.5 * scale),
+    new Rect(2.2 * scale, 13.5 * scale, 19.6 * scale, 6.5 * scale),
+  ];
+  for (const r of boxes) {
+    const p = new Path();
+    p.addRoundedRect(r, 1.8 * scale, 1.8 * scale);
+    ctx.addPath(p);
+    ctx.strokePath();
+  }
+
+  ctx.setFillColor(new Color("#F9FAFB", 0.95));
+  const ledR = 1.15 * scale;
+  ctx.fillEllipse(new Rect(6 * scale - ledR, 7.75 * scale - ledR, ledR * 2, ledR * 2));
+  ctx.fillEllipse(new Rect(6 * scale - ledR, 16.75 * scale - ledR, ledR * 2, ledR * 2));
+
+  const slash = new Path();
+  slash.move(new Point(3.8 * scale, 3.2 * scale));
+  slash.addLine(new Point(20.2 * scale, 21.2 * scale));
+  ctx.setStrokeColor(new Color("#F59E0B", 1.0));
+  ctx.setLineWidth(2.25 * scale);
+  ctx.addPath(slash);
+  ctx.strokePath();
+
+  return ctx.getImage();
 }
 
 function renderContinuousWifiOffIcon() {
@@ -610,21 +683,24 @@ function addMetricTile(parentStack, title, value, isMedium) {
 }
 
 function buildOfflineWidget(data, conn) {
-  const isMedium = config.widgetFamily === "medium";
+  const isMedium = config.widgetFamily !== "small";
+  const isServerDown = Boolean(data.server_unreachable) && !data.network_disconnected;
   const widget = new ListWidget();
   widget.backgroundColor = new Color(BG_COLOR_PRIMARY);
   widget.backgroundImage = renderFrostedBackground(isMedium, data.color);
   widget.setPadding(14, 14, 14, 14);
 
   widget.refreshAfterDate = new Date(Date.now() + REFRESH_OFFLINE_MINUTES * 60 * 1000);
-  configureTapAction(widget, conn, true);
+  configureTapAction(widget);
 
   widget.addSpacer();
 
   const iconRow = widget.addStack();
   iconRow.layoutHorizontally();
   iconRow.addSpacer();
-  const iconImg = iconRow.addImage(renderContinuousWifiOffIcon());
+  const iconImg = iconRow.addImage(
+    isServerDown ? renderServerOffIcon() : renderContinuousWifiOffIcon()
+  );
   const iconDim = isMedium ? 36 : 30;
   iconImg.imageSize = new Size(iconDim, iconDim);
   iconRow.addSpacer();
@@ -633,7 +709,9 @@ function buildOfflineWidget(data, conn) {
 
   const titleRow = widget.addStack();
   titleRow.addSpacer();
-  const title = titleRow.addText("Немає з’єднання");
+  const title = titleRow.addText(
+    isServerDown ? "Немає зв’язку з сервером" : "Немає з’єднання"
+  );
   title.font = Font.boldSystemFont(isMedium ? 15 : 12.5);
   title.textColor = new Color(TEXT_PRIMARY);
   title.lineLimit = 1;
@@ -644,7 +722,11 @@ function buildOfflineWidget(data, conn) {
 
   const subRow = widget.addStack();
   subRow.addSpacer();
-  const sub = subRow.addText("Немає підключення до інтернету");
+  const sub = subRow.addText(
+    isServerDown
+      ? data.server_error_detail || "Сервер тимчасово недоступний або прокидається"
+      : "Немає підключення до інтернету"
+  );
   sub.font = Font.regularSystemFont(isMedium ? 11.5 : 9.5);
   sub.textColor = new Color("#CBD5E1");
   sub.centerAlignText();
@@ -963,7 +1045,7 @@ async function main() {
   const statusData = await fetchStatus(conn, forceRefresh);
   let widget;
 
-  if (statusData.network_disconnected) {
+  if (statusData.network_disconnected || statusData.server_unreachable) {
     widget = buildOfflineWidget(statusData, conn);
   } else {
     const showDots = Boolean(conn.loeGroup) && conn.forcedPage === null;

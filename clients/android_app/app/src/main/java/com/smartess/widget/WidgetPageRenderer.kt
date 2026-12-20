@@ -271,19 +271,21 @@ object WidgetPageRenderer {
         return bmp
     }
 
-    /** Прозорий спейсер (висота віджета + 20dp порогу свайпу) для центральної позиції сенсора. */
+    /**
+     * Прозорий спейсер у реальних пікселях екрана (висота віджета + 26dp порогу свайпу),
+     * щоб у стані спокою ListView ніколи не підвантажував сусідній елемент-тригер.
+     */
     fun renderSensorRestSpacerBitmap(context: Context, appWidgetId: Int): Bitmap {
         val (wDp, hDp) = resolveWidgetCurrentDp(context, appWidgetId)
-        val sensorWidthDp = max(120f, wDp - 24f)
-        val sensorHeightDp = max(100f, hDp + 20f)
-        val w = sensorWidthDp.toInt().coerceIn(120, 420)
-        val h = max(100, (w * (sensorHeightDp / sensorWidthDp)).toInt())
-        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val density = context.resources.displayMetrics.density.coerceIn(1f, 3.5f)
+        val sensorWidthPx = max(180, ((wDp - 24f) * density).toInt())
+        val sensorHeightPx = max(160, ((hDp + 26f) * density).toInt())
+        return Bitmap.createBitmap(sensorWidthPx, sensorHeightPx, Bitmap.Config.ARGB_8888)
     }
 
-    /** Короткий прозорий елемент-тригер за межами екрана, що з'являється при свайпі. */
+    /** Короткий прозорий елемент-тригер за межами екрана, що з'являється лише при реальному свайпі. */
     fun renderSensorTriggerSpacerBitmap(): Bitmap {
-        return Bitmap.createBitmap(120, 48, Bitmap.Config.ARGB_8888)
+        return Bitmap.createBitmap(240, 64, Bitmap.Config.ARGB_8888)
     }
 
     private fun drawPageDots(canvas: Canvas, w: Float, h: Float, s: Float, activeIndex: Int) {

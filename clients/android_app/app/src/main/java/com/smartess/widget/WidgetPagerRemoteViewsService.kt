@@ -85,7 +85,9 @@ class WidgetPagerRemoteViewsService : RemoteViewsService() {
         }
 
         override fun getLoadingView(): RemoteViews {
-            return RemoteViews(context.packageName, R.layout.item_widget_page)
+            // Високий 1200dp loading-speйсер гарантує, що під час ініціалізації ListView ніколи
+            // не змонтує другий (тригерний) елемент і не запустить автоперегортання!
+            return RemoteViews(context.packageName, R.layout.item_sensor_loading)
         }
 
         override fun getViewTypeCount(): Int = 1

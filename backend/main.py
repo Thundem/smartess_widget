@@ -939,13 +939,20 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
       </div>
 
       <div id="offlineOverlay" class="offline-overlay" onclick="loadStatus(true)">
-        <svg width="40" height="40" viewBox="0 0 24 24" fill="none">
+        <svg id="iconNoWifi" width="40" height="40" viewBox="0 0 24 24" fill="none">
           <path d="M2.72 9.05 A13.6 13.6 0 0 1 21.28 9.05 M5.52 12.05 A9.5 9.5 0 0 1 18.48 12.05 M8.32 15.05 A5.4 5.4 0 0 1 15.68 15.05" stroke="#F9FAFB" stroke-opacity="0.95" stroke-width="2.15" stroke-linecap="round"/>
           <circle cx="12" cy="19" r="1.55" fill="#F9FAFB" fill-opacity="0.95"/>
           <path d="M4.2 3.6 L19.8 20.4" stroke="#F87171" stroke-width="2.25" stroke-linecap="round"/>
         </svg>
-        <div class="offline-title">Немає з’єднання</div>
-        <div class="offline-sub">Немає підключення до інтернету</div>
+        <svg id="iconServerDown" width="40" height="40" viewBox="0 0 24 24" fill="none" style="display:none;">
+          <rect x="2.2" y="4.5" width="19.6" height="6.5" rx="1.8" stroke="#F9FAFB" stroke-opacity="0.95" stroke-width="1.9"/>
+          <circle cx="6" cy="7.75" r="1.15" fill="#F9FAFB" fill-opacity="0.95"/>
+          <rect x="2.2" y="13.5" width="19.6" height="6.5" rx="1.8" stroke="#F9FAFB" stroke-opacity="0.95" stroke-width="1.9"/>
+          <circle cx="6" cy="16.75" r="1.15" fill="#F9FAFB" fill-opacity="0.95"/>
+          <path d="M3.8 3.2 L20.2 21.2" stroke="#F59E0B" stroke-width="2.25" stroke-linecap="round"/>
+        </svg>
+        <div id="offlineTitle" class="offline-title">Немає з’єднання</div>
+        <div id="offlineSub" class="offline-sub">Немає підключення до інтернету</div>
       </div>
     </div>
 
@@ -1175,6 +1182,28 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
         </div>`;
     }
 
+    let serverRetryTimer = null;
+
+    function showConnectionOverlay(isServerError, detailMsg) {
+      const overlay = document.getElementById('offlineOverlay');
+      document.getElementById('iconNoWifi').style.display = isServerError ? 'none' : 'block';
+      document.getElementById('iconServerDown').style.display = isServerError ? 'block' : 'none';
+      document.getElementById('offlineTitle').textContent = isServerError
+        ? 'Немає зв’язку з сервером'
+        : 'Немає з’єднання';
+      document.getElementById('offlineSub').textContent = isServerError
+        ? (detailMsg || 'Сервер тимчасово недоступний або прокидається')
+        : 'Немає підключення до інтернету';
+      overlay.classList.add('active');
+
+      if (isServerError && !serverRetryTimer) {
+        serverRetryTimer = setTimeout(() => {
+          serverRetryTimer = null;
+          loadStatus(false);
+        }, 15000);
+      }
+    }
+
     async function loadStatus(force = false) {
       try {
         const headers = {};
@@ -1193,9 +1222,14 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
         const url = '/api/status' + (qs.length ? '?' + qs.join('&') : '');
 
         const res = await fetch(url, { headers });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
+        if (!res.ok) {
+          const errObj = new Error('HTTP ' + res.status);
+          errObj.httpStatus = res.status;
+          throw errObj;
+        }
         const d = await res.json();
         document.getElementById('offlineOverlay').classList.remove('active');
+        if (serverRetryTimer) { clearTimeout(serverRetryTimer); serverRetryTimer = null; }
 
         const dot = document.getElementById('dot');
         dot.style.background = d.color;
@@ -1212,7 +1246,14 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
         if (g) renderLoeSchedule(d.outages, g, d.updated_time_short);
         if (d.label === 'Вкажіть логін') toggleAuth(true);
       } catch (e) {
-        document.getElementById('offlineOverlay').classList.add('active');
+        if (navigator.onLine === false) {
+          showConnectionOverlay(false);
+        } else {
+          const msg = e && e.httpStatus
+            ? `Сервер тимчасово недоступний (HTTP ${e.httpStatus})`
+            : 'Сервер тимчасово недоступний або прокидається';
+          showConnectionOverlay(true, msg);
+        }
       }
     }
 
@@ -1251,7 +1292,7 @@ WEB_PANEL_HTML = """<!DOCTYPE html>
       if (Math.abs(e.deltaY) > 10) goPage(e.deltaY > 0 ? 1 : 0);
     }, { passive: false });
 
-    window.addEventListener('offline', () => document.getElementById('offlineOverlay').classList.add('active'));
+    window.addEventListener('offline', () => showConnectionOverlay(false));
     window.addEventListener('online', () => loadStatus(false));
 
     updateViewportSwipeState();

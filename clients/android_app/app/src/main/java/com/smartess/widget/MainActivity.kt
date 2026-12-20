@@ -156,8 +156,15 @@ class MainActivity : Activity() {
     private fun showPreview(data: InverterStatus) {
         previewBox.visibility = View.VISIBLE
         if (data.isNetworkDisconnected) {
-            tvPreviewTitle.text = "📵 Немає з'єднання"
-            tvPreviewDetails.text = "Немає підключення до інтернету або сервер недоступний"
+            tvPreviewTitle.text = "📵 Немає підключення до інтернету"
+            tvPreviewDetails.text = "Увімкніть Wi-Fi або мобільний інтернет"
+            return
+        }
+        if (data.isServerUnreachable) {
+            tvPreviewTitle.text = "🖥️ Немає зв'язку з сервером"
+            tvPreviewDetails.text = data.serverErrorDetail.ifEmpty {
+                "Сервер тимчасово недоступний або прокидається"
+            }
             return
         }
         val gridFormatted = String.format(Locale.US, "%.1f", data.gridV)

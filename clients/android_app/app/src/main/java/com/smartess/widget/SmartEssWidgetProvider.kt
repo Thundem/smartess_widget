@@ -204,6 +204,8 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         private const val MODE_PAGER = 3
         private const val MODE_COMBINED_VERT = 4
         private const val MODE_COMBINED_HORIZ = 5
+        private const val MODE_SERVER_DOWN = 6
+        private const val SENSOR_SETTLE_COOLDOWN_MS = 650L
 
         @Volatile
         var lastPinCallbackAtMs: Long = 0L
@@ -217,7 +219,11 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         private val widgetModes = ConcurrentHashMap<Int, Int>()
         private val activePagerPages = ConcurrentHashMap<Int, Int>()
         private val armedSensorTokens = ConcurrentHashMap<Int, Long>()
+        private val sensorArmedAfterMs = ConcurrentHashMap<Int, Long>()
         private val tokenCounter = AtomicLong(SystemClock.elapsedRealtime())
+
+        @Volatile
+        private var serverRetryScheduled = false
 
         @Volatile
         private var networkCallbackRegistered = false
@@ -233,6 +239,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
         private fun issueNewSensorToken(widgetId: Int): Long {
             val tok = tokenCounter.incrementAndGet()
             armedSensorTokens[widgetId] = tok
+            sensorArmedAfterMs[widgetId] = SystemClock.elapsedRealtime() + SENSOR_SETTLE_COOLDOWN_MS
             return tok
         }
 
@@ -266,6 +273,10 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             token: Long
         ) {
             if (targetPage !in 0..1) return
+            // Жорсткий захист від автоперегортання під час прив'язки адаптера / верстки лаунчером:
+            val armedAt = sensorArmedAfterMs[widgetId] ?: Long.MAX_VALUE
+            if (SystemClock.elapsedRealtime() < armedAt) return
+
             // Атомарно перевіряємо й гасимо токен, щоб один свайп спрацьовував рівно 1 раз
             if (!armedSensorTokens.remove(widgetId, token)) return
 
@@ -318,7 +329,7 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
 
         private fun applyFixedDotsColors(views: RemoteViews, activePage: Int) {
             val activeColor = Color.parseColor("#FFF9FAFB")
-            val inactiveColor = Color.parseColor("#669CA3AF")
+            val inactiveColor = Color.parseColor("#FF4B5563")
             views.setInt(
                 R.id.a0_w_30_dot_page0,
                 "setColorFilter",
@@ -438,6 +449,19 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                 } catch (_: Exception) {
                 }
             }
+        }
+
+        private fun scheduleServerRetryIfNeeded(context: Context) {
+            if (serverRetryScheduled) return
+            serverRetryScheduled = true
+            val appCtx = context.applicationContext
+            scheduler.schedule({
+                serverRetryScheduled = false
+                if (getActiveWidgetIds(appCtx).isNotEmpty()) {
+                    val fresh = StatusRepository.fetchStatus(appCtx, forceRefresh = false)
+                    renderStatusToWidgets(appCtx, fresh)
+                }
+            }, 20L, TimeUnit.SECONDS)
         }
 
         private fun scheduleRecoveryFetch(appCtx: Context, delayMs: Long) {
@@ -619,17 +643,23 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             val dotColor = parseSafeColor(data.colorHex)
             val gridText = "🔌 ${String.format(Locale.US, "%.1f", data.gridV)} В"
 
-            val showOffline = data.isNetworkDisconnected && !isUnconfigured
-            isCurrentlyShowingOffline = showOffline
+            val showNoInternet = data.isNetworkDisconnected && !isUnconfigured
+            val showServerDown = !showNoInternet && data.isServerUnreachable && !isUnconfigured
+            val showOverlay = showNoInternet || showServerDown
+            isCurrentlyShowingOffline = showNoInternet
 
-            if (showOffline) {
+            if (showNoInternet) {
                 NetworkRestoreJobService.scheduleWhenOnline(context)
+            } else if (showServerDown) {
+                NetworkRestoreJobService.cancelWaitJob(context)
+                NetworkRestoreJobService.ensurePeriodicSyncScheduled(context)
+                scheduleServerRetryIfNeeded(context)
             } else if (!isUnconfigured) {
                 NetworkRestoreJobService.cancelWaitJob(context)
                 NetworkRestoreJobService.ensurePeriodicSyncScheduled(context)
             }
 
-            val blurredBitmap = if (showOffline) {
+            val blurredBitmap = if (showOverlay) {
                 OfflineBlurRenderer.renderBlurredCard(
                     StatusRepository.loadCachedStatus(context, markStale = true)
                 )
@@ -638,13 +668,14 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
             }
 
             for (widgetId in ids) {
-                val combinedMode = if (hasLoeGroup && !showOffline) {
+                val combinedMode = if (hasLoeGroup && !showOverlay) {
                     WidgetPageRenderer.combinedLayoutMode(context, widgetId)
                 } else {
                     0
                 }
                 val targetMode = when {
-                    showOffline -> MODE_OFFLINE
+                    showNoInternet -> MODE_OFFLINE
+                    showServerDown -> MODE_SERVER_DOWN
                     hasLoeGroup && combinedMode == 1 -> MODE_COMBINED_VERT
                     hasLoeGroup && combinedMode == 2 -> MODE_COMBINED_HORIZ
                     hasLoeGroup -> MODE_PAGER
@@ -653,7 +684,6 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                 val previousMode = if (forceFullRebind) null else widgetModes[widgetId]
 
                 if (targetMode == MODE_PAGER && previousMode == MODE_PAGER) {
-                    // Оновлюємо картинки обох сторінок на місці БЕЗ скидання активної сторінки і БЕЗ зайвої анімації!
                     val rv = RemoteViews(context.packageName, R.layout.a0_widget_card)
                     setFlipperPageBitmaps(
                         context = context,
@@ -676,8 +706,26 @@ class SmartEssWidgetProvider : AppWidgetProvider() {
                         if (blurredBitmap != null) {
                             views.setImageViewBitmap(R.id.a0_w_14_iv_blur_bg, blurredBitmap)
                         }
+                        views.setImageViewResource(R.id.a0_w_15_iv_offline_icon, R.drawable.ic_wifi_off)
                         views.setTextViewText(R.id.a0_w_16_tv_offline_title, "Немає з'єднання")
                         views.setTextViewText(R.id.a0_w_17_tv_offline_sub, "Немає підключення до інтернету")
+                        views.setOnClickPendingIntent(R.id.a0_w_01_root, refreshPi)
+                        views.setOnClickPendingIntent(R.id.a0_w_18_btn_offline_settings, settingsPi)
+                        manager.updateAppWidget(widgetId, views)
+                    }
+                    MODE_SERVER_DOWN -> {
+                        views.setViewVisibility(R.id.a0_w_13_offline_overlay, View.VISIBLE)
+                        if (blurredBitmap != null) {
+                            views.setImageViewBitmap(R.id.a0_w_14_iv_blur_bg, blurredBitmap)
+                        }
+                        views.setImageViewResource(R.id.a0_w_15_iv_offline_icon, R.drawable.ic_server_off)
+                        views.setTextViewText(R.id.a0_w_16_tv_offline_title, "Немає зв'язку з сервером")
+                        views.setTextViewText(
+                            R.id.a0_w_17_tv_offline_sub,
+                            data.serverErrorDetail.ifEmpty {
+                                "Сервер тимчасово недоступний або прокидається"
+                            }
+                        )
                         views.setOnClickPendingIntent(R.id.a0_w_01_root, refreshPi)
                         views.setOnClickPendingIntent(R.id.a0_w_18_btn_offline_settings, settingsPi)
                         manager.updateAppWidget(widgetId, views)

@@ -51,6 +51,8 @@ data class InverterStatus(
     val isStale: Boolean,
     val updatedTimeShort: String,
     val isNetworkDisconnected: Boolean = false,
+    val isServerUnreachable: Boolean = false,
+    val serverErrorDetail: String = "",
     val outages: OutageSchedule? = null
 ) {
     fun formatBatteryText(): String {
@@ -92,7 +94,8 @@ object StatusRepository {
                 ?: return false
             val network = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(network) ?: return false
-            val hasInternetCap = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            val hasInternetCap = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
             val hasTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
@@ -228,13 +231,15 @@ object StatusRepository {
         if (cached != null) {
             return cached.copy(
                 isStale = true,
-                isNetworkDisconnected = true
+                isNetworkDisconnected = true,
+                isServerUnreachable = false,
+                serverErrorDetail = ""
             )
         }
         val nowShort = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
         return InverterStatus(
             status = "OFFLINE",
-            label = "Немає з'єднання",
+            label = "Немає інтернету",
             colorHex = "#EF4444",
             gridV = 0.0,
             pvW = 0,
@@ -243,7 +248,39 @@ object StatusRepository {
             batSoc = null,
             isStale = true,
             updatedTimeShort = nowShort,
-            isNetworkDisconnected = true
+            isNetworkDisconnected = true,
+            isServerUnreachable = false
+        )
+    }
+
+    fun buildServerUnreachableStatus(
+        context: Context,
+        detail: String = "Сервер тимчасово недоступний або прокидається"
+    ): InverterStatus {
+        val cached = loadCachedStatus(context, markStale = true)
+        if (cached != null) {
+            return cached.copy(
+                isStale = true,
+                isNetworkDisconnected = false,
+                isServerUnreachable = true,
+                serverErrorDetail = detail
+            )
+        }
+        val nowShort = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        return InverterStatus(
+            status = "OFFLINE",
+            label = "Немає зв'язку з сервером",
+            colorHex = "#F59E0B",
+            gridV = 0.0,
+            pvW = 0,
+            loadW = 0,
+            batV = 0.0,
+            batSoc = null,
+            isStale = true,
+            updatedTimeShort = nowShort,
+            isNetworkDisconnected = false,
+            isServerUnreachable = true,
+            serverErrorDetail = detail
         )
     }
 
@@ -302,7 +339,12 @@ object StatusRepository {
 
             val code = conn.responseCode
             if (code !in 200..299) {
-                throw RuntimeException("HTTP $code")
+                val msg = if (code == 404) {
+                    "Перевірте адресу сервера (помилка 404)"
+                } else {
+                    "Сервер тимчасово недоступний (HTTP $code)"
+                }
+                return buildServerUnreachableStatus(context, msg)
             }
             val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use {
                 it.readText()
@@ -317,8 +359,17 @@ object StatusRepository {
             val status = parseJson(stampedJson)
             saveCachedJson(context, stampedJson)
             status
-        } catch (_: Exception) {
-            buildNetworkOfflineStatus(context)
+        } catch (e: Exception) {
+            if (!hasInternetConnection(context)) {
+                buildNetworkOfflineStatus(context)
+            } else {
+                val detail = when (e) {
+                    is java.net.UnknownHostException -> "Не вдалося знайти сервер (перевірте URL)"
+                    is java.net.SocketTimeoutException -> "Сервер не відповідає або прокидається"
+                    else -> "Сервер тимчасово недоступний"
+                }
+                buildServerUnreachableStatus(context, detail)
+            }
         } finally {
             conn?.disconnect()
         }
