@@ -9,6 +9,7 @@ import android.content.Context
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import android.os.PowerManager
 import java.util.concurrent.Executors
 
 /**
@@ -21,6 +22,17 @@ class NetworkRestoreJobService : JobService() {
     override fun onStartJob(params: JobParameters?): Boolean {
         val appCtx = applicationContext
         SmartEssWidgetProvider.ensureNetworkMonitorRegistered(appCtx)
+
+        // Якщо це фоновий 5/15-хвилинний тік, а екран телефона ВИМКНЕНИЙ — не будимо лаунчер і не витрачаємо батарею!
+        val isWaitInternetJob = params?.jobId == JOB_ID_WAIT_FOR_INTERNET
+        val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (!isWaitInternetJob && pm != null && !pm.isInteractive) {
+            scheduleFiveMinuteSync(appCtx)
+            if (params != null) {
+                jobFinished(params, false)
+            }
+            return false
+        }
 
         jobExecutor.execute {
             try {

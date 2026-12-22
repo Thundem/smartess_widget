@@ -43,11 +43,12 @@ class WidgetPagerRemoteViewsService : RemoteViewsService() {
         override fun getViewAt(position: Int): RemoteViews {
             val isUpSensor = direction != "down"
             val isRestItem = (isUpSensor && position == 0) || (!isUpSensor && position == 1)
+            val activePage = if (isUpSensor) 0 else 1
             val targetPage = if (isUpSensor) 1 else 0
-            val token = SmartEssWidgetProvider.getCurrentSensorToken(appWidgetId, initialToken)
+            val token = SmartEssWidgetProvider.getCurrentSensorToken(context, appWidgetId, initialToken)
 
             return if (isRestItem) {
-                SmartEssWidgetProvider.buildRestSensorItemViews(context, appWidgetId)
+                SmartEssWidgetProvider.buildRestSensorItemViews(context, appWidgetId, activePage)
             } else {
                 SmartEssWidgetProvider.buildTriggerSensorItemViews(
                     context = context,

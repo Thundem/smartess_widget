@@ -19,10 +19,12 @@
         android:layout_height="1dp"
         android:contentDescription="@null" />
 
-    <!-- Основна зона тапу (примусове оновлення на поточній сторінці) -->
+    <!-- Центральна зона короткого одиночного тапу для оновлення (відступи з боків захищають від горизонтальних протягувань) -->
     <FrameLayout
         android:id="@+id/page_hotspot_refresh"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent"
+        android:layout_marginStart="24dp"
+        android:layout_marginEnd="24dp" />
 
 </FrameLayout>

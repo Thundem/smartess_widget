@@ -35,6 +35,7 @@
                 <action android:name="com.smartess.widget.ACTION_PAGER_CLICK" />
                 <action android:name="com.smartess.widget.ACTION_DOTS_TOGGLE" />
                 <action android:name="com.smartess.widget.ACTION_PIN_SUCCESS" />
+                <action android:name="android.intent.action.USER_PRESENT" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
