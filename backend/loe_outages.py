@@ -44,6 +44,54 @@ _INTERVAL_RE = re.compile(
     r"(?:з\s*)?(\d{1,2}:\d{2})\s*(?:до|[-–—])\s*(\d{1,2}:\d{2})",
     re.IGNORECASE,
 )
+_SUBCLAUSE_SPLIT_RE = re.compile(
+    r"(?=(?:електроенергі[їя]\s+(?:немає|не\s+буде|є)|"
+    r"світл[ао]\s+(?:немає|не\s+буде|є)|"
+    r"живлення\s+(?:немає|не\s+буде|є)|"
+    r"відключен\w+|вимкнен\w+|знеструмлен\w+))",
+    re.IGNORECASE,
+)
+_NO_OUTAGES_PHRASE_RE = re.compile(
+    r"(?:відключень|вимкнень|знеструмлень|обмежень)\s+(?:немає|не\s+буде|не\s+планується|не\s+застосов)|"
+    r"не\s+(?:планується|плануються|застосовується|застосовуються|діють)",
+    re.IGNORECASE,
+)
+_POWER_PRESENT_RE = re.compile(
+    r"(?:електроенергія|світло|живлення)\s+є\b",
+    re.IGNORECASE,
+)
+_POWER_ABSENT_RE = re.compile(
+    r"(?:електроенергії|світла|живлення)\s+(?:немає|не\s+буде)|"
+    r"без\s+(?:світла|електроенергії)|"
+    r"(?:відключен\w+|вимкнен\w+|знеструмлен\w+)",
+    re.IGNORECASE,
+)
+
+
+def _extract_outage_intervals_from_tail(tail: str) -> list[tuple[str, str]]:
+    """
+    Витягує ЛИШЕ інтервали реальної відсутності світла.
+    Ігнорує фрази на кшталт «Електроенергія є з 00:00 до 24:00» або «Відключень немає».
+    """
+    result: list[tuple[str, str]] = []
+    for sentence in re.split(r"[.!;]+", tail):
+        s_clean = sentence.strip()
+        if not s_clean:
+            continue
+        for chunk in _SUBCLAUSE_SPLIT_RE.split(s_clean):
+            c = chunk.strip(" ,\t-")
+            if not c:
+                continue
+            if _NO_OUTAGES_PHRASE_RE.search(c):
+                continue
+            has_present = bool(_POWER_PRESENT_RE.search(c))
+            has_absent = bool(_POWER_ABSENT_RE.search(c))
+            # Якщо у фрагменті написано «Електроенергія є з 00:00 до 24:00» — це наявність світла, а не вимкнення!
+            if has_present and not has_absent:
+                continue
+            for start_raw, end_raw in _INTERVAL_RE.findall(c):
+                result.append((_format_hhmm(start_raw), _format_hhmm(end_raw)))
+    return result
 
 
 def normalize_loe_group(raw: Optional[str]) -> Optional[str]:
@@ -191,8 +239,7 @@ def _parse_single_html_sheet(raw_html: str) -> Optional[_ParsedDaySheet]:
         if not m:
             continue
         tail = m.group(1)
-        pairs = _INTERVAL_RE.findall(tail)
-        group_map[grp] = [(_format_hhmm(s), _format_hhmm(e)) for s, e in pairs]
+        group_map[grp] = _extract_outage_intervals_from_tail(tail)
 
     if not group_map and not date_str:
         return None
@@ -245,7 +292,24 @@ def parse_loe_payload_for_group(
             tomorrow_sheet = s
 
     if today_sheet is None:
-        today_sheet = sheets[0]
+        # Підставляємо перший аркуш ЛИШЕ якщо у ньому не було розпізнано дату заголовка.
+        # Якщо ж усі аркуші в API мають старі дати (на сьогодні графік не публікувався, бо вимкнень немає) —
+        # не показуємо вчорашній графік як сьогоднішній!
+        undated = next((s for s in sheets if not s.date_str), None)
+        if undated is not None:
+            today_sheet = undated
+        else:
+            latest_upd = sheets[0].updated_time
+            return LoeGroupSchedule(
+                group=norm_group,
+                date=today_str,
+                updated_time=latest_upd,
+                has_outages=False,
+                total_minutes_today=0,
+                total_hours_text="0 год",
+                has_spillover=False,
+                intervals=[],
+            )
 
     raw_today_pairs = today_sheet.group_raw_intervals.get(norm_group, [])
     raw_tomorrow_pairs = (
