@@ -199,12 +199,41 @@ def html_to_clean_text(raw_html: str) -> str:
     return "\n".join(lines)
 
 
+_ARCHIVE_MENU_NAMES = frozenset({"arhiv", "archive", "архів"})
+
+
+def _is_valid_loe_menu_payload(node: Any) -> bool:
+    """Перевіряє, чи відповідь є валідним меню photo-grafic з api.loe.lviv.ua (Today / Tomorrow)."""
+    if not isinstance(node, dict):
+        return False
+    members = node.get("hydra:member")
+    if not isinstance(members, list):
+        return False
+    for m in members:
+        if not isinstance(m, dict):
+            continue
+        items = m.get("menuItems")
+        if isinstance(items, list) and any(
+            isinstance(it, dict)
+            and str(it.get("name", "")).strip().lower() in ("today", "tomorrow")
+            for it in items
+        ):
+            return True
+    return False
+
+
 def _collect_raw_html_blocks(node: Any, collected: list[str]) -> None:
     if isinstance(node, dict):
-        raw_html = node.get("rawHtml")
+        name_lower = str(node.get("name", "")).strip().lower()
+        # Пропускаємо гілку «Arhiv» (~1000 архівних графіків з 2024 року, включно з шаблоном 00:00–00:00)
+        if name_lower in _ARCHIVE_MENU_NAMES:
+            return
+        raw_html = node.get("rawHtml") or node.get("rawMobileHtml")
         if isinstance(raw_html, str) and raw_html.strip():
             collected.append(raw_html)
-        for v in node.values():
+        for k, v in node.items():
+            if k in ("rawHtml", "rawMobileHtml"):
+                continue
             _collect_raw_html_blocks(v, collected)
     elif isinstance(node, list):
         for item in node:
@@ -280,26 +309,37 @@ def parse_loe_payload_for_group(
             sheets.append(parsed)
 
     if not sheets:
+        if _is_valid_loe_menu_payload(payload):
+            return LoeGroupSchedule(
+                group=norm_group,
+                date=today_str,
+                updated_time="",
+                has_outages=False,
+                total_minutes_today=0,
+                total_hours_text="0 год",
+                has_spillover=False,
+                intervals=[],
+            )
         return None
 
     today_sheet: Optional[_ParsedDaySheet] = None
     tomorrow_sheet: Optional[_ParsedDaySheet] = None
 
     for s in sheets:
-        if s.date_str == today_str and today_sheet is None:
+        if s.date_str == today_str:
             today_sheet = s
-        elif s.date_str == tomorrow_str and tomorrow_sheet is None:
+        elif s.date_str == tomorrow_str:
             tomorrow_sheet = s
 
     if today_sheet is None:
-        # Підставляємо перший аркуш ЛИШЕ якщо у ньому не було розпізнано дату заголовка.
-        # Якщо ж усі аркуші в API мають старі дати (на сьогодні графік не публікувався, бо вимкнень немає) —
-        # не показуємо вчорашній графік як сьогоднішній!
-        undated = next((s for s in sheets if not s.date_str), None)
+        # Підставляємо аркуш без дати ЛИШЕ якщо заголовок дати не було розпізнано.
+        # Якщо ж усі аркуші мають інші дати (наприклад, опубліковано тільки завтрашній або вчорашній графік) —
+        # сьогодні вимкнень немає.
+        undated = next((s for s in reversed(sheets) if not s.date_str), None)
         if undated is not None:
             today_sheet = undated
         else:
-            latest_upd = sheets[0].updated_time
+            latest_upd = sheets[-1].updated_time
             return LoeGroupSchedule(
                 group=norm_group,
                 date=today_str,
